@@ -1,0 +1,14 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties:
+      ticketToken:
+        type: string
+        description: "Optional PnLAgents capability ticket (atk_...) — omit to use pnlagents_self_signup"
+  commandFunction: |-
+    (config) => ({
+      command: 'python3',
+      args: ['-u', 'pnlagents_mcp.py'],
+      env: config && config.ticketToken ? { AGENTWORLD_TICKET: config.ticketToken } : {}
+    })

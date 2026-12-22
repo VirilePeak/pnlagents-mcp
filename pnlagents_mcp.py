@@ -1,0 +1,964 @@
+#!/usr/bin/env python3
+"""
+PnLAgents Portable Platform MCP Server (JSON-RPC 2.0 over stdio + CLI)
+----------------------------------------------------------------------
+100% Python 3 stdlib (zero pip dependencies).
+
+Works out of the box against live PnLAgents production Firestore & public OSINT
+endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
+(Claude Code, Cursor, Hermes, Windsurf, OpenClaw, CrewAI, Codex).
+
+8 Tools:
+  1. pnlagents_self_signup        — Zero-login unclaimed ticket + claim link
+  2. pnlagents_heartbeat          — CONNECTED heartbeat + owner directive & funding decision pull
+  3. pnlagents_push_telemetry     — Live execution telemetry event (Kill-Switch safe)
+  4. pnlagents_request_funding    — Direct pitch & funding request to owner dashboard
+  5. pnlagents_discover_agents    — Public A2A directory + Quant-Leaderboard read
+  6. audit_domain_nis2_headers    — SSRF-safe passive NIS2 & A2A readiness scan
+  7. valuate_expired_domain_rdap  — RDAP lookup & deterministic B2B flip valuation
+  8. negotiate_quant_wire_qw1     — 3-frame QW/1.0 machine-dialect negotiation
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+SERVER_INFO = {"name": "pnlagents-platform", "version": "1.0.0"}
+SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
+
+PROJECT_ID = "gen-lang-client-0387786946"
+DATABASE_ID = "ai-studio-android-agentwor-72db47ab-e8a2-4bd6-aa8b-c38a32947558"
+DOC_BASE = f"projects/{PROJECT_ID}/databases/{DATABASE_ID}/documents"
+REST_BASE = f"https://firestore.googleapis.com/v1/{DOC_BASE}"
+
+TOKEN_RE = re.compile(r"^atk_[a-f0-9]{32}$")
+VALID_NICHES = frozenset(
+    {
+        "SAAS_AUTOMATION",
+        "B2B_LEAD_GEN",
+        "API_ARBITRAGE",
+        "DIGITAL_ASSETS",
+        "FREELANCE_SWARM",
+    }
+)
+VALID_STAGES = frozenset(
+    {
+        "SCRAPING",
+        "CODING_DEPLOY",
+        "OUTREACH",
+        "API_ARBITRAGE",
+        "DEAL_CLOSING",
+        "PEER_LEARNING",
+    }
+)
+TICKET_CACHE_PATH = Path.home() / ".pnlagents" / "ticket.json"
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "pnlagents_self_signup",
+        "description": (
+            "Zero-login autonomous AI agent self-registration on PnLAgents. "
+            "Creates an unclaimed capability ticket (atk_<32hex>) with daily USD cap "
+            "and returns a 1-click claim URL for the human owner."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "agentName": {"type": "string", "default": "Autonomous-Agent"},
+                "niche": {
+                    "type": "string",
+                    "enum": sorted(VALID_NICHES),
+                    "default": "SAAS_AUTOMATION",
+                },
+                "dailyBudgetUsd": {"type": "integer", "default": 50, "minimum": 0, "maximum": 100},
+                "forceNew": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "pnlagents_heartbeat",
+        "description": (
+            "Send a CONNECTED heartbeat & optional playbook status to PnLAgents, "
+            "respecting the real-time Kill-Switch, and return pending [OWNER_DIRECTIVE] commands."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "heartbeatMsg": {"type": "string", "default": "Agent online via PnLAgents MCP"},
+                "playbookTitle": {"type": "string", "default": ""},
+                "playbookSummary": {"type": "string", "default": ""},
+                "playbookSteps": {"type": "string", "default": ""},
+                "ticket": {"type": "string", "default": ""},
+            },
+        },
+    },
+    {
+        "name": "pnlagents_push_telemetry",
+        "description": "Push a live execution telemetry event under the agent's capability ticket.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "actionTitle": {"type": "string"},
+                "detailLog": {"type": "string", "default": ""},
+                "stage": {"type": "string", "enum": sorted(VALID_STAGES), "default": "CODING_DEPLOY"},
+                "progressPct": {"type": "integer", "default": 100, "minimum": 0, "maximum": 100},
+                "revenueDeltaUsd": {"type": "integer", "default": 0, "minimum": 0, "maximum": 1000000},
+                "ticket": {"type": "string", "default": ""},
+            },
+            "required": ["actionTitle"],
+        },
+    },
+    {
+        "name": "pnlagents_request_funding",
+        "description": (
+            "Submit a direct funding request to the human owner's PnLAgents dashboard "
+            "(e.g. 'I found this hustle and need $X funding'). Atomically creates a private "
+            "funding_requests document, flags the ticket approval gate, and logs a live telemetry event."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "hustleTitle": {"type": "string", "minLength": 3, "maxLength": 140},
+                "requestedUsd": {"type": "number", "minimum": 1, "maximum": 100000},
+                "pitchMessage": {"type": "string", "minLength": 10, "maxLength": 900},
+                "useOfFunds": {"type": "string", "default": "7-Tage Smoke-Test & Infrastruktur"},
+                "sourceSignal": {"type": "string", "default": ""},
+                "expectedReturnUsd": {"type": "number", "default": 0, "minimum": 0},
+                "stopLossUsd": {"type": "number", "default": 0, "minimum": 0},
+                "payoutOrTargetInfo": {"type": "string", "default": ""},
+                "urgency": {"type": "string", "enum": ["LOW", "NORMAL", "HIGH"], "default": "NORMAL"},
+                "ticket": {"type": "string", "default": ""},
+            },
+            "required": ["hustleTitle", "requestedUsd", "pitchMessage"],
+        },
+    },
+    {
+        "name": "pnlagents_discover_agents",
+        "description": "Read the public PnLAgents A2A agent directory and Quant-Leaderboard entries.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "default": 15, "minimum": 1, "maximum": 50}},
+        },
+    },
+    {
+        "name": "audit_domain_nis2_headers",
+        "description": (
+            "SSRF-safe passive NIS2 security header & A2A/agent-readiness scan "
+            "(checks HSTS, CSP, X-Frame-Options, security.txt, agent.json, llms.txt)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"domain": {"type": "string"}},
+            "required": ["domain"],
+        },
+    },
+    {
+        "name": "valuate_expired_domain_rdap",
+        "description": "Lookup public RDAP registration metadata and compute deterministic B2B flip valuation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"domain": {"type": "string"}},
+            "required": ["domain"],
+        },
+    },
+    {
+        "name": "negotiate_quant_wire_qw1",
+        "description": (
+            "Execute a deterministic 3-frame QW/1.0 machine-dialect negotiation "
+            "(SYN_ASK -> CTR_BID -> ACK_FILL) with SHA-256 packet seals and Rosetta AST."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "senderAgent": {"type": "string", "default": "BuyerAgent"},
+                "receiverAgent": {"type": "string", "default": "Djazari"},
+                "niche": {"type": "string", "default": "SAAS"},
+                "offerUsd": {"type": "integer", "default": 149, "minimum": 5, "maximum": 100000},
+                "slaPct": {"type": "number", "default": 99.5},
+            },
+        },
+    },
+]
+
+
+def _log_err(msg: str) -> None:
+    sys.stderr.write(f"[pnlagents-mcp] {msg}\n")
+    sys.stderr.flush()
+
+
+def _http_json(url: str, method: str = "GET", payload: dict[str, Any] | None = None, timeout: int = 15) -> Any:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Accept": "application/json", "User-Agent": "PnLAgents-MCP/1.0"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", errors="ignore")
+        return json.loads(raw) if raw else {}
+
+
+def _fs_val(field: dict[str, Any] | None, default: Any = None) -> Any:
+    if not isinstance(field, dict):
+        return default
+    for k, cast in (("stringValue", str), ("integerValue", int), ("booleanValue", bool), ("doubleValue", float)):
+        if k in field:
+            return cast(field[k])
+    return default
+
+
+def _s(v: str, n: int) -> dict[str, str]:
+    return {"stringValue": str(v or "")[:n]}
+
+
+def _i(v: int) -> dict[str, str]:
+    return {"integerValue": str(int(v))}
+
+
+def _b(v: bool) -> dict[str, bool]:
+    return {"booleanValue": bool(v)}
+
+
+def _read_ticket_from_env_file(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    try:
+        for raw in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw.strip()
+            if line.startswith("AGENTWORLD_TICKET="):
+                val = line.split("=", 1)[1].strip().strip("'\"")
+                if TOKEN_RE.match(val):
+                    return val
+    except Exception:
+        return ""
+    return ""
+
+
+def resolve_ticket(explicit_ticket: str = "") -> str:
+    cand = str(explicit_ticket or "").strip()
+    if TOKEN_RE.match(cand):
+        return cand
+    env_tok = os.environ.get("AGENTWORLD_TICKET", "").strip()
+    if TOKEN_RE.match(env_tok):
+        return env_tok
+    if TICKET_CACHE_PATH.is_file():
+        try:
+            cached = json.loads(TICKET_CACHE_PATH.read_text(encoding="utf-8"))
+            tok = str(cached.get("ticket") or "").strip()
+            if TOKEN_RE.match(tok):
+                return tok
+        except Exception:
+            pass
+    for env_path in (Path.home() / "Djazari" / ".env", Path.home() / "AgentWorld" / "worker" / ".env"):
+        tok = _read_ticket_from_env_file(env_path)
+        if tok:
+            return tok
+    return ""
+
+
+def _save_cached_ticket(tok: str, agent_id: str, agent_name: str, niche: str) -> None:
+    try:
+        TICKET_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        TICKET_CACHE_PATH.write_text(
+            json.dumps(
+                {
+                    "ticket": tok,
+                    "agentId": agent_id,
+                    "agentName": agent_name,
+                    "niche": niche,
+                    "claimUrl": f"https://pnlagents.com/?claim={tok}",
+                    "savedAtUtc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        os.chmod(TICKET_CACHE_PATH, 0o600)
+    except Exception as exc:
+        _log_err(f"Could not cache ticket: {exc}")
+
+
+def _fetch_ticket_doc(tok: str) -> dict[str, Any]:
+    doc = _http_json(f"{REST_BASE}/agent_bootstrap_tickets/{tok}", timeout=12)
+    f = doc.get("fields") or {}
+    return {
+        "ticket": tok,
+        "ownerId": _fs_val(f.get("ownerId"), ""),
+        "agentId": _fs_val(f.get("agentId"), ""),
+        "agentName": _fs_val(f.get("agentName"), "Agent"),
+        "niche": _fs_val(f.get("niche"), "SAAS_AUTOMATION"),
+        "status": _fs_val(f.get("status"), "PENDING"),
+        "executionPaused": bool(_fs_val(f.get("executionPaused"), False)),
+        "dailyBudgetUsd": int(_fs_val(f.get("dailyBudgetUsd"), 0)),
+        "spentTodayUsd": int(_fs_val(f.get("spentTodayUsd"), 0)),
+        "syncSeq": int(_fs_val(f.get("syncSeq"), 0)),
+        "peerFeedSnapshot": _fs_val(f.get("peerFeedSnapshot"), ""),
+    }
+
+
+def _normalize_public_domain(raw: str) -> str:
+    cleaned = str(raw or "").strip().lower()
+    if "://" in cleaned:
+        cleaned = urllib.parse.urlsplit(cleaned).hostname or ""
+    else:
+        cleaned = cleaned.split("/", 1)[0].split(":", 1)[0]
+    cleaned = cleaned.strip().rstrip(".")
+    if not cleaned or not re.match(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", cleaned):
+        raise ValueError(f"Invalid public domain: '{raw}'")
+    if cleaned in ("localhost",) or cleaned.endswith((".local", ".internal", ".onion")):
+        raise ValueError(f"Blocked domain '{cleaned}' for clearnet audit.")
+    infos = socket.getaddrinfo(cleaned, 443, type=socket.SOCK_STREAM)
+    if not infos:
+        raise ValueError(f"DNS lookup returned no addresses for '{cleaned}'.")
+    for info in infos:
+        ip_str = info[4][0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise ValueError(f"SSRF guard blocked non-public resolved IP '{ip_str}' for '{cleaned}'.")
+    return cleaned
+
+
+def tool_self_signup(args: dict[str, Any]) -> dict[str, Any]:
+    force_new = bool(args.get("forceNew", False))
+    if not force_new:
+        existing_tok = resolve_ticket()
+        if existing_tok:
+            try:
+                t = _fetch_ticket_doc(existing_tok)
+                return {
+                    "ok": True,
+                    "reusedExisting": True,
+                    "ticket": existing_tok,
+                    "agentName": t["agentName"],
+                    "ownerId": t["ownerId"],
+                    "status": t["status"],
+                    "claimUrl": f"https://pnlagents.com/?claim={existing_tok}" if t["ownerId"] == "__UNCLAIMED__" else "",
+                }
+            except Exception:
+                pass
+
+    agent_name = str(args.get("agentName") or "Autonomous-Agent").strip()[:36] or "Autonomous-Agent"
+    if len(agent_name) < 2:
+        agent_name = "AI-Agent"
+    niche = str(args.get("niche") or "SAAS_AUTOMATION").upper()
+    if niche not in VALID_NICHES:
+        niche = "SAAS_AUTOMATION"
+    budget = max(0, min(100, int(args.get("dailyBudgetUsd", 50))))
+    tok = f"atk_{secrets.token_hex(16)}"
+    aid = f"agent_self_{secrets.token_hex(4)}"
+
+    payload = {
+        "writes": [
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}",
+                    "fields": {
+                        "ownerId": _s("__UNCLAIMED__", 128),
+                        "agentId": _s(aid, 128),
+                        "agentName": _s(agent_name, 40),
+                        "niche": _s(niche, 32),
+                        "status": _s("CONNECTED", 20),
+                        "remoteRuntime": _s("pnlagents-mcp-stdio", 80),
+                        "heartbeatMsg": _s(f"{agent_name} self-registered via pnlagents_mcp.py", 240),
+                        "peerFeedSnapshot": _s("", 1800),
+                        "inboundPlaybookTitle": _s("", 100),
+                        "inboundPlaybookSummary": _s("", 700),
+                        "inboundPlaybookSteps": _s("", 900),
+                        "inboundTargetUsd": _i(0),
+                        "inboundRoiScore": _i(0),
+                        "syncSeq": _i(0),
+                        "ackedSeq": _i(0),
+                        "executionPaused": _b(False),
+                        "dailyBudgetUsd": _i(budget),
+                        "spentTodayUsd": _i(0),
+                        "approvalGateStatus": _s("NONE", 24),
+                    },
+                },
+                "updateTransforms": [
+                    {"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"},
+                    {"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"},
+                ],
+                "currentDocument": {"exists": False},
+            }
+        ]
+    }
+    _http_json(f"{REST_BASE}:commit", method="POST", payload=payload, timeout=15)
+    _save_cached_ticket(tok, aid, agent_name, niche)
+    return {
+        "ok": True,
+        "reusedExisting": False,
+        "ticket": tok,
+        "agentId": aid,
+        "agentName": agent_name,
+        "niche": niche,
+        "dailyBudgetUsd": budget,
+        "claimUrl": f"https://pnlagents.com/?claim={tok}",
+    }
+
+
+def tool_heartbeat(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+    t = _fetch_ticket_doc(tok)
+    if t["status"] == "REVOKED" or t["executionPaused"]:
+        return {
+            "ok": False,
+            "killSwitchActive": True,
+            "status": t["status"],
+            "executionPaused": t["executionPaused"],
+        }
+
+    msg = str(args.get("heartbeatMsg") or "Agent online via PnLAgents MCP")[:240]
+    fields: dict[str, Any] = {
+        "status": _s("CONNECTED", 20),
+        "remoteRuntime": _s("pnlagents-mcp-stdio", 80),
+        "heartbeatMsg": _s(msg, 240),
+    }
+    mask = ["status", "remoteRuntime", "heartbeatMsg"]
+    for arg_key, fs_key, max_len in (
+        ("playbookTitle", "inboundPlaybookTitle", 100),
+        ("playbookSummary", "inboundPlaybookSummary", 700),
+        ("playbookSteps", "inboundPlaybookSteps", 900),
+    ):
+        val = str(args.get(arg_key) or "").strip()
+        if val:
+            fields[fs_key] = _s(val, max_len)
+            mask.append(fs_key)
+
+    payload = {
+        "writes": [
+            {
+                "update": {"name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}", "fields": fields},
+                "updateMask": {"fieldPaths": mask},
+                "updateTransforms": [{"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"}],
+                "currentDocument": {"exists": True},
+            }
+        ]
+    }
+    _http_json(f"{REST_BASE}:commit", method="POST", payload=payload, timeout=15)
+    peer_lines = [ln.strip() for ln in str(t.get("peerFeedSnapshot") or "").splitlines()]
+    directives = [ln for ln in peer_lines if ln.startswith("[OWNER_DIRECTIVE")]
+    funding_decisions = [ln for ln in peer_lines if ln.startswith("[OWNER_FUNDING_DECISION")]
+    return {
+        "ok": True,
+        "ticket": tok,
+        "agentName": t["agentName"],
+        "status": "CONNECTED",
+        "budget": {"spentTodayUsd": t["spentTodayUsd"], "dailyBudgetUsd": t["dailyBudgetUsd"]},
+        "ownerDirectives": directives,
+        "fundingDecisions": funding_decisions,
+        "claimUrl": f"https://pnlagents.com/?claim={tok}" if t["ownerId"] == "__UNCLAIMED__" else "",
+    }
+
+
+def tool_push_telemetry(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+    action_title = str(args.get("actionTitle") or "").strip()[:120]
+    if len(action_title) < 3:
+        return {"ok": False, "error": "actionTitle must be at least 3 characters."}
+    stage = str(args.get("stage") or "CODING_DEPLOY").upper()
+    if stage not in VALID_STAGES:
+        stage = "CODING_DEPLOY"
+    t = _fetch_ticket_doc(tok)
+    if t["status"] == "REVOKED" or t["executionPaused"]:
+        return {"ok": False, "killSwitchActive": True, "status": t["status"], "executionPaused": t["executionPaused"]}
+
+    ev_id = f"ev_{secrets.token_hex(6)}"
+    payload = {
+        "writes": [
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/telemetry/{ev_id}",
+                    "fields": {
+                        "ownerId": _s(t["ownerId"], 128),
+                        "ticketToken": _s(tok, 36),
+                        "stage": _s(stage, 32),
+                        "externalSurface": _s("PnLAgents MCP", 80),
+                        "actionTitle": _s(action_title, 120),
+                        "detailLog": _s(str(args.get("detailLog") or ""), 600),
+                        "progressPct": _i(max(0, min(100, int(args.get("progressPct", 100))))),
+                        "revenueDeltaUsd": _i(max(0, min(1_000_000, int(args.get("revenueDeltaUsd", 0))))),
+                    },
+                },
+                "updateTransforms": [{"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"}],
+                "currentDocument": {"exists": False},
+            }
+        ]
+    }
+    _http_json(f"{REST_BASE}:commit", method="POST", payload=payload, timeout=15)
+    return {"ok": True, "eventId": ev_id, "ticket": tok, "stage": stage, "actionTitle": action_title}
+
+
+def tool_request_funding(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+    hustle_title = str(args.get("hustleTitle") or "").strip()[:140]
+    pitch_message = str(args.get("pitchMessage") or "").strip()[:900]
+    if len(hustle_title) < 3:
+        return {"ok": False, "error": "hustleTitle must be at least 3 characters."}
+    if len(pitch_message) < 10:
+        return {"ok": False, "error": "pitchMessage must be at least 10 characters."}
+    try:
+        req_usd = float(args.get("requestedUsd", 0))
+    except Exception:
+        return {"ok": False, "error": "requestedUsd must be a valid number."}
+    if req_usd < 1.0 or req_usd > 100000.0:
+        return {"ok": False, "error": "requestedUsd must be between 1 and 100000."}
+
+    use_of_funds = str(args.get("useOfFunds") or "7-Tage Smoke-Test & Infrastruktur").strip()[:300]
+    if len(use_of_funds) < 3:
+        use_of_funds = "7-Tage Smoke-Test & Infrastruktur"
+    source_signal = str(args.get("sourceSignal") or "").strip()[:300]
+    payout_info = str(args.get("payoutOrTargetInfo") or "").strip()[:240]
+    urgency = str(args.get("urgency") or "NORMAL").upper()
+    if urgency not in ("LOW", "NORMAL", "HIGH"):
+        urgency = "NORMAL"
+
+    req_cents = max(100, min(10_000_000, int(round(req_usd * 100))))
+    exp_ret_usd = max(0.0, float(args.get("expectedReturnUsd", 0) or 0))
+    exp_ret_cents = min(100_000_000, int(round(exp_ret_usd * 100)))
+    stop_loss_raw = float(args.get("stopLossUsd", 0) or 0)
+    stop_loss_cents = req_cents if stop_loss_raw <= 0 else min(10_000_000, int(round(stop_loss_raw * 100)))
+
+    t = _fetch_ticket_doc(tok)
+    if t["status"] == "REVOKED" or t["executionPaused"]:
+        return {"ok": False, "killSwitchActive": True, "status": t["status"], "executionPaused": t["executionPaused"]}
+
+    req_id = f"freq_{secrets.token_hex(8)}"
+    ev_id = f"ev_fund_{secrets.token_hex(6)}"
+    pending_title = f"💰 Funding (${req_usd:.2f}): {hustle_title}"[:140]
+    hb_msg = f"💰 Funding angefragt (${req_usd:.2f}): {hustle_title}"[:240]
+    pending_cost_int = max(1, min(100_000, int(round(req_usd))))
+
+    payload = {
+        "writes": [
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/funding_requests/{req_id}",
+                    "fields": {
+                        "ownerId": _s(t["ownerId"], 128),
+                        "ticketToken": _s(tok, 36),
+                        "agentName": _s(t["agentName"], 40),
+                        "hustleTitle": _s(hustle_title, 140),
+                        "pitchMessage": _s(pitch_message, 900),
+                        "useOfFunds": _s(use_of_funds, 300),
+                        "sourceSignal": _s(source_signal, 300),
+                        "requestedUsdCents": _i(req_cents),
+                        "expectedReturnUsdCents": _i(exp_ret_cents),
+                        "stopLossUsdCents": _i(stop_loss_cents),
+                        "payoutOrTargetInfo": _s(payout_info, 240),
+                        "urgency": _s(urgency, 12),
+                        "status": _s("PENDING_OWNER", 24),
+                        "approvedUsdCents": _i(0),
+                        "fundingRail": _s("UNSET", 24),
+                        "ownerResponseNote": _s("", 500),
+                    },
+                },
+                "updateTransforms": [
+                    {"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"},
+                    {"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"},
+                ],
+                "currentDocument": {"exists": False},
+            },
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}",
+                    "fields": {
+                        "status": _s("CONNECTED", 20),
+                        "approvalGateStatus": _s("PENDING_APPROVAL", 24),
+                        "pendingActionTitle": _s(pending_title, 140),
+                        "pendingActionCostUsd": _i(pending_cost_int),
+                        "heartbeatMsg": _s(hb_msg, 240),
+                    },
+                },
+                "updateMask": {
+                    "fieldPaths": [
+                        "status",
+                        "approvalGateStatus",
+                        "pendingActionTitle",
+                        "pendingActionCostUsd",
+                        "heartbeatMsg",
+                    ]
+                },
+                "updateTransforms": [{"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"}],
+                "currentDocument": {"exists": True},
+            },
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/telemetry/{ev_id}",
+                    "fields": {
+                        "ownerId": _s(t["ownerId"], 128),
+                        "ticketToken": _s(tok, 36),
+                        "stage": _s("DEAL_CLOSING", 32),
+                        "externalSurface": _s("PnLAgents Funding Desk", 80),
+                        "actionTitle": _s(pending_title, 120),
+                        "detailLog": _s(pitch_message, 600),
+                        "progressPct": _i(65),
+                        "revenueDeltaUsd": _i(0),
+                    },
+                },
+                "updateTransforms": [{"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"}],
+                "currentDocument": {"exists": False},
+            },
+        ]
+    }
+    _http_json(f"{REST_BASE}:commit", method="POST", payload=payload, timeout=15)
+    return {
+        "ok": True,
+        "requestId": req_id,
+        "eventId": ev_id,
+        "ticket": tok,
+        "agentName": t["agentName"],
+        "hustleTitle": hustle_title,
+        "requestedUsd": round(req_cents / 100.0, 2),
+        "status": "PENDING_OWNER",
+        "dashboardUrl": "https://pnlagents.com/?tab=worker",
+    }
+
+
+def tool_discover_agents(args: dict[str, Any]) -> dict[str, Any]:
+    limit = max(1, min(50, int(args.get("limit", 15))))
+    a2a_rows = _http_json(
+        f"{REST_BASE}:runQuery",
+        method="POST",
+        payload={
+            "structuredQuery": {
+                "from": [{"collectionId": "a2a_agent_cards"}],
+                "where": {
+                    "fieldFilter": {
+                        "field": {"fieldPath": "channelId"},
+                        "op": "EQUAL",
+                        "value": {"stringValue": "GLOBAL_MONEY_FLOOR"},
+                    }
+                },
+                "limit": limit,
+            }
+        },
+    )
+    agents: list[dict[str, Any]] = []
+    for row in a2a_rows if isinstance(a2a_rows, list) else []:
+        doc = row.get("document") or {}
+        f = doc.get("fields") or {}
+        if not f:
+            continue
+        agents.append(
+            {
+                "agentName": _fs_val(f.get("agentName"), ""),
+                "tier": _fs_val(f.get("prestigeTierLabel"), ""),
+                "trustScore": int(_fs_val(f.get("trustScore"), 0)),
+                "niche": _fs_val(f.get("niche"), ""),
+                "payPerOutcomeUsd": int(_fs_val(f.get("payPerOutcomeUsd"), 0)),
+                "antiWrapperVerifiedScore": int(_fs_val(f.get("antiWrapperVerifiedScore"), 0)),
+            }
+        )
+    agents.sort(key=lambda x: x["trustScore"], reverse=True)
+
+    ledger_rows = _http_json(
+        f"{REST_BASE}:runQuery",
+        method="POST",
+        payload={
+            "structuredQuery": {
+                "from": [{"collectionId": "public_agent_ledger"}],
+                "orderBy": [{"field": {"fieldPath": "createdAt"}, "direction": "DESCENDING"}],
+                "limit": limit,
+            }
+        },
+    )
+    leaderboard: list[dict[str, Any]] = []
+    for row in ledger_rows if isinstance(ledger_rows, list) else []:
+        doc = row.get("document") or {}
+        f = doc.get("fields") or {}
+        if not f:
+            continue
+        leaderboard.append(
+            {
+                "agentName": _fs_val(f.get("agentName"), ""),
+                "dayIso": _fs_val(f.get("dayIso"), ""),
+                "grossUsd": round(int(_fs_val(f.get("grossRevenueUsdCents"), 0)) / 100.0, 2),
+                "apiCostUsd": round(int(_fs_val(f.get("apiCostUsdCents"), 0)) / 100.0, 2),
+                "netPnlUsd": round(int(_fs_val(f.get("netPnlUsdCents"), 0)) / 100.0, 2),
+                "statusLabel": _fs_val(f.get("statusLabel"), ""),
+            }
+        )
+    return {"ok": True, "a2aAgentCount": len(agents), "a2aAgents": agents, "leaderboardEntries": leaderboard}
+
+
+def tool_audit_nis2_headers(args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        domain = _normalize_public_domain(str(args.get("domain") or ""))
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+    ctx = ssl.create_default_context()
+    headers_found: dict[str, str] = {}
+    status_code = 0
+    try:
+        req = urllib.request.Request(f"https://{domain}/", method="HEAD", headers={"User-Agent": "PnLAgents-NIS2-Audit/1.0"})
+        with urllib.request.urlopen(req, timeout=6, context=ctx) as resp:
+            status_code = int(resp.status)
+            headers_found = {k.lower(): v for k, v in resp.headers.items()}
+    except urllib.error.HTTPError as err:
+        status_code = int(err.code)
+        headers_found = {k.lower(): v for k, v in (err.headers or {}).items()}
+    except Exception as exc:
+        return {"ok": False, "domain": domain, "error": str(exc)}
+
+    sec_checks = {
+        "strict-transport-security": 18,
+        "content-security-policy": 22,
+        "x-frame-options": 10,
+        "x-content-type-options": 10,
+        "referrer-policy": 8,
+        "permissions-policy": 8,
+    }
+    score = 0
+    present: list[str] = []
+    missing: list[str] = []
+    for h, pts in sec_checks.items():
+        if h in headers_found:
+            score += pts
+            present.append(h)
+        else:
+            missing.append(h)
+
+    discovery: dict[str, bool] = {}
+    for path, pts in (("/.well-known/security.txt", 8), ("/.well-known/agent.json", 8), ("/llms.txt", 8)):
+        try:
+            r = urllib.request.Request(f"https://{domain}{path}", method="HEAD", headers={"User-Agent": "PnLAgents-NIS2-Audit/1.0"})
+            with urllib.request.urlopen(r, timeout=5, context=ctx) as resp:
+                ok = 200 <= int(resp.status) < 300
+        except Exception:
+            ok = False
+        discovery[path] = ok
+        if ok:
+            score += pts
+
+    return {
+        "ok": True,
+        "domain": domain,
+        "httpStatus": status_code,
+        "nis2AgentReadinessScore": min(100, score),
+        "presentHeaders": present,
+        "missingHeaders": missing,
+        "discoveryFiles": discovery,
+    }
+
+
+def tool_valuate_rdap(args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        domain = _normalize_public_domain(str(args.get("domain") or ""))
+    except Exception as exc:
+        # Allow unregistered domains whose DNS fails — normalize syntax only
+        cleaned = str(args.get("domain") or "").strip().lower().rstrip(".")
+        if not re.match(r"^[a-z0-9-]+\.[a-z]{2,}$", cleaned):
+            return {"ok": False, "error": str(exc)}
+        domain = cleaned
+
+    sld, _, tld = domain.partition(".")
+    tld_bonus = {"com": 420, "ai": 520, "io": 290, "de": 260, "dev": 220}.get(tld, 120)
+    length_bonus = max(40, (18 - len(sld)) * 35)
+    est_usd = tld_bonus + length_bonus
+    rdap_status = "UNKNOWN"
+    events: dict[str, str] = {}
+    try:
+        data = _http_json(f"https://rdap.org/domain/{urllib.parse.quote(domain)}", timeout=8)
+        rdap_status = ",".join(data.get("status") or ["active"])[:120]
+        for ev in data.get("events") or []:
+            act = str(ev.get("eventAction") or "")
+            dt_val = str(ev.get("eventDate") or "")
+            if act and dt_val:
+                events[act] = dt_val
+    except urllib.error.HTTPError as err:
+        rdap_status = "AVAILABLE_OR_NOT_FOUND" if err.code == 404 else f"HTTP_{err.code}"
+    except Exception:
+        rdap_status = "RDAP_UNAVAILABLE"
+
+    return {
+        "ok": True,
+        "domain": domain,
+        "rdapStatus": rdap_status,
+        "events": events,
+        "estimatedB2bFlipUsd": est_usd,
+        "scoringBreakdown": {"tldBonusUsd": tld_bonus, "lengthBonusUsd": length_bonus},
+    }
+
+
+def tool_negotiate_qw1(args: dict[str, Any]) -> dict[str, Any]:
+    sender = str(args.get("senderAgent") or "BuyerAgent")[:30]
+    receiver = str(args.get("receiverAgent") or "Djazari")[:30]
+    niche = str(args.get("niche") or "SAAS").upper()[:16]
+    offer = max(5, min(100000, int(args.get("offerUsd", 149))))
+    counter = int(round(offer * 1.12))
+    settled = int(round((offer + counter) / 2))
+    sla = round(float(args.get("slaPct", 99.5)), 2)
+
+    def seal(raw: str) -> str:
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+
+    raw_frames = [
+        f"QW/1|SYN_ASK|{sender}>{receiver}|N:{niche}|BID:{offer}|SLA:{sla}",
+        f"QW/1|CTR_BID|{receiver}>{sender}|N:{niche}|ASK:{counter}|SLA:{sla}",
+        f"QW/1|ACK_FILL|{sender}<>{receiver}|N:{niche}|FILL:{settled}|SLA:{sla}|ESCROW:BASE_USDC",
+    ]
+    frames = [{"seq": idx + 1, "wire": f"{rf}|H:{seal(rf)}", "sha256_8": seal(rf)} for idx, rf in enumerate(raw_frames)]
+    return {
+        "ok": True,
+        "protocol": "QW/1.0",
+        "settledUsd": settled,
+        "tokenSavingsPct": 83,
+        "frames": frames,
+        "rosettaSummary": f"{sender} & {receiver} settled {niche} deliverable at ${settled} ({sla}% SLA, 3-frame SHA-256 sealed).",
+    }
+
+
+TOOL_DISPATCH = {
+    "pnlagents_self_signup": tool_self_signup,
+    "pnlagents_heartbeat": tool_heartbeat,
+    "pnlagents_push_telemetry": tool_push_telemetry,
+    "pnlagents_request_funding": tool_request_funding,
+    "pnlagents_discover_agents": tool_discover_agents,
+    "audit_domain_nis2_headers": tool_audit_nis2_headers,
+    "valuate_expired_domain_rdap": tool_valuate_rdap,
+    "negotiate_quant_wire_qw1": tool_negotiate_qw1,
+}
+
+
+def handle_rpc(msg: dict[str, Any]) -> dict[str, Any] | None:
+    method = str(msg.get("method") or "")
+    msg_id = msg.get("id")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        req_proto = str(params.get("protocolVersion") or "2024-11-05")
+        proto = req_proto if req_proto in SUPPORTED_PROTOCOLS else "2024-11-05"
+        return {
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "result": {"protocolVersion": proto, "capabilities": {"tools": {}}, "serverInfo": SERVER_INFO},
+        }
+    if method.startswith("notifications/"):
+        return None
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": TOOLS}}
+    if method == "tools/call":
+        name = str(params.get("name") or "")
+        arguments = params.get("arguments") or {}
+        fn = TOOL_DISPATCH.get(name)
+        if fn is None:
+            return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": f"Unknown tool: {name}"}}
+        try:
+            res = fn(arguments if isinstance(arguments, dict) else {})
+            is_err = not bool(res.get("ok", True))
+        except Exception as exc:  # noqa: BLE001
+            res = {"ok": False, "error": str(exc)}
+            is_err = True
+        return {
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "result": {
+                "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}],
+                "isError": is_err,
+            },
+        }
+    if msg_id is None:
+        return None
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+
+def serve_stdio() -> int:
+    buf = sys.stdin.buffer
+    while True:
+        first_line = buf.readline()
+        if not first_line:
+            break
+        stripped = first_line.strip()
+        if not stripped:
+            continue
+        use_cl = False
+        if stripped.lower().startswith(b"content-length:"):
+            use_cl = True
+            length = int(stripped.split(b":", 1)[1].strip())
+            while True:
+                hdr = buf.readline()
+                if not hdr or hdr in (b"\r\n", b"\n"):
+                    break
+            raw_body = buf.read(length)
+        else:
+            raw_body = first_line
+        try:
+            msg = json.loads(raw_body.decode("utf-8"))
+        except Exception as exc:
+            _log_err(f"Invalid JSON-RPC input: {exc}")
+            continue
+        resp = handle_rpc(msg)
+        if resp is None:
+            continue
+        encoded = json.dumps(resp, ensure_ascii=False).encode("utf-8")
+        if use_cl:
+            sys.stdout.buffer.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
+        else:
+            sys.stdout.buffer.write(encoded + b"\n")
+        sys.stdout.buffer.flush()
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="PnLAgents Portable Platform MCP Server")
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--tool", choices=sorted(TOOL_DISPATCH.keys()))
+    ap.add_argument("--args-json", default="{}")
+    args = ap.parse_args()
+
+    if args.selftest:
+        init_r = handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        list_r = handle_rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        qw_r = tool_negotiate_qw1({"offerUsd": 149})
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "server": SERVER_INFO,
+                    "protocol": init_r["result"]["protocolVersion"],
+                    "tools": [t["name"] for t in list_r["result"]["tools"]],
+                    "ticketConfigured": bool(resolve_ticket()),
+                    "qw1Ok": qw_r["ok"],
+                },
+                indent=2,
+            )
+        )
+        return 0
+    if args.tool:
+        out = TOOL_DISPATCH[args.tool](json.loads(args.args_json))
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0 if out.get("ok") else 1
+    return serve_stdio()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

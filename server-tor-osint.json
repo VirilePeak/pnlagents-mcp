@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.pnlagents/tor-osint",
+  "title": "PnLAgents Tor / .onion OSINT MCP",
+  "description": "DNS-leak-free Bring-Your-Own-Tor socks5h .onion v3 OSINT search, fetch & header audit MCP.",
+  "version": "1.4.0",
+  "repository": {
+    "url": "https://github.com/VirilePeak/pnlagents-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/VirilePeak/pnlagents-mcp/releases/download/v1.4.0/pnlagents-tor-osint.mcpb",
+      "fileSha256": "79dfa4c83587ee7aedd9fd93d2fe65b1053f615d107a2c44f3fd2441784889df",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
