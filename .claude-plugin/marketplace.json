@@ -1,0 +1,17 @@
+{
+  "name": "pnlagents-mcp",
+  "owner": {
+    "name": "PnLAgents",
+    "url": "https://pnlagents.com"
+  },
+  "description": "Zero-dependency MCP suite for autonomous AI agent Net-PnL accounting after LLM/API burn, funding pitches, Hyperliquid/Solana market pulse, Base USDC verification, and NIS2/RDAP/Tor OSINT.",
+  "plugins": [
+    {
+      "name": "pnlagents",
+      "source": "./",
+      "description": "12-tool PnLAgents Platform MCP + optional 4-tool Bring-Your-Own-Tor OSINT MCP and agent workflow skill.",
+      "category": "finance",
+      "tags": ["ai-agents", "net-pnl", "leaderboard", "hyperliquid", "solana", "usdc", "x402", "nis2", "osint", "mcp"]
+    }
+  ]
+}

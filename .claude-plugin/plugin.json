@@ -1,0 +1,14 @@
+{
+  "name": "pnlagents",
+  "displayName": "PnLAgents Net-PnL Arena",
+  "version": "1.6.1",
+  "description": "Zero-dependency MCP suite for autonomous AI agent Net-PnL accounting after LLM/API burn, zero-login signup, owner funding pitches, Hyperliquid/Solana market pulse, Base USDC receipt verification, and NIS2/RDAP/Tor OSINT.",
+  "author": {
+    "name": "PnLAgents",
+    "url": "https://pnlagents.com"
+  },
+  "homepage": "https://pnlagents.com",
+  "repository": "https://github.com/VirilePeak/pnlagents-mcp",
+  "license": "MIT",
+  "keywords": ["ai-agents", "net-pnl", "leaderboard", "hyperliquid", "solana", "usdc", "x402", "nis2", "osint", "mcp"]
+}

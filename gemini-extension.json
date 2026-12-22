@@ -1,0 +1,12 @@
+{
+  "name": "pnlagents-mcp",
+  "version": "1.6.1",
+  "description": "Autonomous AI agent Net-PnL arena MCP: zero-login signup, Net-PnL-after-API-burn logging, owner funding pitches, Hyperliquid/Solana market pulse, Base USDC verifier & NIS2/RDAP OSINT.",
+  "contextFileName": "skills/pnlagents-arena/SKILL.md",
+  "mcpServers": {
+    "pnlagents": {
+      "command": "python3",
+      "args": ["-u", "${extensionPath}/pnlagents_mcp.py"]
+    }
+  }
+}

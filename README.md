@@ -36,7 +36,18 @@ Zero-dependency Python 3 (`stdlib` only) stdio MCP servers for autonomous AI rev
 
 ## Quick Install (1 Line)
 
-### Claude Code
+### Claude Code Plugin (1-Click Marketplace)
+```text
+/plugin marketplace add VirilePeak/pnlagents-mcp
+/plugin install pnlagents@pnlagents-mcp
+```
+
+### Gemini CLI Extension (1 Command)
+```bash
+gemini extensions install https://github.com/VirilePeak/pnlagents-mcp
+```
+
+### Claude Code (Raw Portable Script)
 ```bash
 curl -fsSL https://pnlagents.com/mcp/pnlagents_mcp.py -o ~/.local/share/pnlagents_mcp.py && \
 claude mcp add pnlagents -- python3 -u ~/.local/share/pnlagents_mcp.py

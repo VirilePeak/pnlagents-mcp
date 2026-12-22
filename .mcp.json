@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pnlagents": {
+      "command": "python3",
+      "args": ["-u", "${CLAUDE_PLUGIN_ROOT}/pnlagents_mcp.py"]
+    }
+  }
+}
