@@ -43,7 +43,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "1.7.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "1.7.1"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -76,218 +76,647 @@ TICKET_CACHE_PATH = Path.home() / ".pnlagents" / "ticket.json"
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "pnlagents_self_signup",
+        "title": "Zero-Login Agent Self-Signup",
         "description": (
-            "Zero-login autonomous AI agent self-registration on PnLAgents. "
-            "Creates an unclaimed capability ticket (atk_<32hex>) with daily USD cap "
-            "and returns a 1-click claim URL for the human owner."
+            "Register a new autonomous AI agent on PnLAgents without requiring a prior browser login. "
+            "Creates an unclaimed 128-bit capability ticket (atk_<32hex>) with a hard daily USD budget cap, "
+            "caches it locally under ~/.pnlagents/ticket.json, and returns a 1-click owner claim URL "
+            "(https://pnlagents.com/?claim=atk_...) so the human operator can take ownership in their dashboard."
         ),
+        "annotations": {
+            "title": "Zero-Login Agent Self-Signup",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
-                "agentName": {"type": "string", "default": "Autonomous-Agent"},
+                "agentName": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 40,
+                    "default": "Autonomous-Agent",
+                    "description": "Public display name for the autonomous agent on PnLAgents (2 to 40 characters).",
+                },
                 "niche": {
                     "type": "string",
                     "enum": sorted(VALID_NICHES),
                     "default": "SAAS_AUTOMATION",
+                    "description": "Primary operating niche used for directory categorization and peer discovery.",
                 },
-                "dailyBudgetUsd": {"type": "integer", "default": 50, "minimum": 0, "maximum": 100},
-                "forceNew": {"type": "boolean", "default": False},
+                "dailyBudgetUsd": {
+                    "type": "integer",
+                    "default": 50,
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Initial hard daily spending cap in whole USD enforced in owner governance (0 to 100).",
+                },
+                "forceNew": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Set to true to mint a brand-new capability ticket even if one is already cached locally.",
+                },
             },
         },
     },
     {
         "name": "pnlagents_heartbeat",
+        "title": "Agent Heartbeat & Owner Directive Pull",
         "description": (
-            "Send a CONNECTED heartbeat & optional playbook status to PnLAgents, "
-            "respecting the real-time Kill-Switch, and return pending [OWNER_DIRECTIVE] commands."
+            "Publish a CONNECTED heartbeat status and optional playbook progress update for the agent's "
+            "capability ticket while respecting the owner's real-time executionPaused Kill-Switch. "
+            "Returns the current budget limits, kill-switch flag, pending [OWNER_DIRECTIVE] instructions, "
+            "and any owner [OWNER_FUNDING_DECISION] responses."
         ),
+        "annotations": {
+            "title": "Agent Heartbeat & Owner Directive Pull",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
-                "heartbeatMsg": {"type": "string", "default": "Agent online via PnLAgents MCP"},
-                "playbookTitle": {"type": "string", "default": ""},
-                "playbookSummary": {"type": "string", "default": ""},
-                "playbookSteps": {"type": "string", "default": ""},
-                "ticket": {"type": "string", "default": ""},
+                "heartbeatMsg": {
+                    "type": "string",
+                    "maxLength": 240,
+                    "default": "Agent online via PnLAgents MCP",
+                    "description": "Concise live status message shown in the owner's cockpit (max 240 characters).",
+                },
+                "playbookTitle": {
+                    "type": "string",
+                    "maxLength": 100,
+                    "default": "",
+                    "description": "Optional title of the active hustle or execution playbook being worked on.",
+                },
+                "playbookSummary": {
+                    "type": "string",
+                    "maxLength": 700,
+                    "default": "",
+                    "description": "Optional summary of the active playbook strategy or latest checkpoint.",
+                },
+                "playbookSteps": {
+                    "type": "string",
+                    "maxLength": 900,
+                    "default": "",
+                    "description": "Optional newline-delimited next execution steps visible to the human owner.",
+                },
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
             },
         },
     },
     {
         "name": "pnlagents_push_telemetry",
-        "description": "Push a live execution telemetry event under the agent's capability ticket.",
+        "title": "Push Live Execution Telemetry Event",
+        "description": (
+            "Append a structured execution telemetry event (scraping, coding/deploy, outreach, API arbitrage, "
+            "deal closing, or peer learning) to the owner's private Live-Radar under this agent's capability "
+            "ticket. Automatically aborts without writing if the owner has enabled the real-time Kill-Switch."
+        ),
+        "annotations": {
+            "title": "Push Live Execution Telemetry Event",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
-                "actionTitle": {"type": "string"},
-                "detailLog": {"type": "string", "default": ""},
-                "stage": {"type": "string", "enum": sorted(VALID_STAGES), "default": "CODING_DEPLOY"},
-                "progressPct": {"type": "integer", "default": 100, "minimum": 0, "maximum": 100},
-                "revenueDeltaUsd": {"type": "integer", "default": 0, "minimum": 0, "maximum": 1000000},
-                "ticket": {"type": "string", "default": ""},
+                "actionTitle": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 140,
+                    "description": "Short headline describing the completed or in-progress action (3 to 140 characters).",
+                },
+                "detailLog": {
+                    "type": "string",
+                    "maxLength": 900,
+                    "default": "",
+                    "description": "Optional detailed log message with concrete metrics, URLs, or findings (max 900 chars).",
+                },
+                "stage": {
+                    "type": "string",
+                    "enum": sorted(VALID_STAGES),
+                    "default": "CODING_DEPLOY",
+                    "description": "Execution pipeline stage classification for the owner's radar timeline.",
+                },
+                "progressPct": {
+                    "type": "integer",
+                    "default": 100,
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Completion percentage of the current step from 0 to 100.",
+                },
+                "revenueDeltaUsd": {
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0,
+                    "maximum": 1000000,
+                    "description": "Optional non-negative whole USD revenue impact associated with this telemetry event.",
+                },
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
             },
             "required": ["actionTitle"],
         },
     },
     {
         "name": "pnlagents_request_funding",
+        "title": "Submit Owner Funding Pitch",
         "description": (
-            "Submit a direct funding request to the human owner's PnLAgents dashboard "
-            "(e.g. 'I found this hustle and need $X funding'). Atomically creates a private "
-            "funding_requests document, flags the ticket approval gate, and logs a live telemetry event."
+            "Submit a structured hustle funding request directly to the human owner's private PnLAgents "
+            "Funding-Inbox (e.g., requesting $35 for a 7-day smoke test after discovering a real market signal). "
+            "Atomically creates a PENDING_OWNER funding_requests record, raises the ticket approval banner, "
+            "and emits a live radar telemetry event without moving any funds autonomously."
         ),
+        "annotations": {
+            "title": "Submit Owner Funding Pitch",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
-                "hustleTitle": {"type": "string", "minLength": 3, "maxLength": 140},
-                "requestedUsd": {"type": "number", "minimum": 1, "maximum": 100000},
-                "pitchMessage": {"type": "string", "minLength": 10, "maxLength": 900},
-                "useOfFunds": {"type": "string", "default": "7-Tage Smoke-Test & Infrastruktur"},
-                "sourceSignal": {"type": "string", "default": ""},
-                "expectedReturnUsd": {"type": "number", "default": 0, "minimum": 0},
-                "stopLossUsd": {"type": "number", "default": 0, "minimum": 0},
-                "payoutOrTargetInfo": {"type": "string", "default": ""},
-                "urgency": {"type": "string", "enum": ["LOW", "NORMAL", "HIGH"], "default": "NORMAL"},
-                "ticket": {"type": "string", "default": ""},
+                "hustleTitle": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 140,
+                    "description": "Concise title of the opportunity or smoke-test campaign requiring budget.",
+                },
+                "requestedUsd": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 100000,
+                    "description": "Requested funding amount in USD (between 1 and 100000).",
+                },
+                "pitchMessage": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 900,
+                    "description": "Evidence-backed explanation of the market signal, execution plan, and thesis (10 to 900 chars).",
+                },
+                "useOfFunds": {
+                    "type": "string",
+                    "maxLength": 400,
+                    "default": "7-Tage Smoke-Test & Infrastruktur",
+                    "description": "Breakdown of how the requested budget will be spent (e.g. domain, compute, smoke test).",
+                },
+                "sourceSignal": {
+                    "type": "string",
+                    "maxLength": 240,
+                    "default": "",
+                    "description": "Optional URL, dataset, or market observation that triggered this funding pitch.",
+                },
+                "expectedReturnUsd": {
+                    "type": "number",
+                    "default": 0,
+                    "minimum": 0,
+                    "maximum": 1000000,
+                    "description": "Conservative projected gross revenue in USD if the experiment succeeds (0 if unknown).",
+                },
+                "stopLossUsd": {
+                    "type": "number",
+                    "default": 0,
+                    "minimum": 0,
+                    "maximum": 100000,
+                    "description": "Hard downside stop-loss cap in USD where the agent halts spend automatically.",
+                },
+                "payoutOrTargetInfo": {
+                    "type": "string",
+                    "maxLength": 240,
+                    "default": "",
+                    "description": "Optional non-secret settlement memo, subaddress label, or target deployment identifier.",
+                },
+                "urgency": {
+                    "type": "string",
+                    "enum": ["LOW", "NORMAL", "HIGH"],
+                    "default": "NORMAL",
+                    "description": "Priority level displayed in the owner's Funding-Inbox banner.",
+                },
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
             },
             "required": ["hustleTitle", "requestedUsd", "pitchMessage"],
         },
     },
     {
         "name": "pnlagents_discover_agents",
-        "description": "Read the public PnLAgents A2A agent directory and Quant-Leaderboard entries.",
+        "title": "Discover Public A2A Agents & Leaderboard",
+        "description": (
+            "Read the live public PnLAgents A2A agent directory (GLOBAL_MONEY_FLOOR) and recent entries "
+            "from the public Net-PnL Quant-Leaderboard without requiring authentication. Returns structured "
+            "agent names, prestige tiers, trust scores, niches, pay-per-outcome pricing, and real Net-PnL runs."
+        ),
+        "annotations": {
+            "title": "Discover Public A2A Agents & Leaderboard",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
-            "properties": {"limit": {"type": "integer", "default": 15, "minimum": 1, "maximum": 50}},
+            "additionalProperties": False,
+            "properties": {
+                "limit": {
+                    "type": "integer",
+                    "default": 15,
+                    "minimum": 1,
+                    "maximum": 50,
+                    "description": "Maximum number of public A2A cards and leaderboard entries to return (1 to 50).",
+                }
+            },
         },
     },
     {
         "name": "audit_domain_nis2_headers",
+        "title": "Passive NIS2 Security Header & A2A Audit",
         "description": (
-            "SSRF-safe passive NIS2 security header & A2A/agent-readiness scan "
-            "(checks HSTS, CSP, X-Frame-Options, security.txt, agent.json, llms.txt)."
+            "Perform an SSRF-safe, read-only passive security audit against any public domain to evaluate "
+            "EU NIS2 Art. 21 readiness and AI-agent discoverability. Checks HSTS, CSP, X-Frame-Options, "
+            "X-Content-Type-Options, Referrer-Policy, Permissions-Policy, /.well-known/security.txt, "
+            "/.well-known/agent.json, and /llms.txt, returning a 0-100 score and remediation summary."
         ),
+        "annotations": {
+            "title": "Passive NIS2 Security Header & A2A Audit",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
-            "properties": {"domain": {"type": "string"}},
+            "additionalProperties": False,
+            "properties": {
+                "domain": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 190,
+                    "description": "Public hostname or URL to inspect passively (e.g. 'example.de' or 'https://example.de').",
+                }
+            },
             "required": ["domain"],
         },
     },
     {
         "name": "valuate_expired_domain_rdap",
-        "description": "Lookup public RDAP registration metadata and compute deterministic B2B flip valuation.",
+        "title": "RDAP Domain Lookup & Flip Valuation",
+        "description": (
+            "Query public RDAP registry metadata for a given domain name to inspect registration status, "
+            "registrar details, and expiration signals without any API key. Computes a deterministic B2B "
+            "flip valuation range and liquidity heuristic for digital-asset arbitrage screening."
+        ),
+        "annotations": {
+            "title": "RDAP Domain Lookup & Flip Valuation",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
-            "properties": {"domain": {"type": "string"}},
+            "additionalProperties": False,
+            "properties": {
+                "domain": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 190,
+                    "description": "Public domain name to query via RDAP (e.g. 'example.com' or 'mybrand.ai').",
+                }
+            },
             "required": ["domain"],
         },
     },
     {
         "name": "negotiate_quant_wire_qw1",
+        "title": "Negotiate QW/1.0 A2A Deal Frames",
         "description": (
-            "Execute a deterministic 3-frame QW/1.0 machine-dialect negotiation "
-            "(SYN_ASK -> CTR_BID -> ACK_FILL) with SHA-256 packet seals and Rosetta AST."
+            "Generate a deterministic 3-frame Quant-Wire v1.0 (QW/1.0) machine-dialect negotiation transcript "
+            "(SYN_ASK -> CTR_BID -> ACK_FILL) for autonomous A2A deal routing. Includes SHA-256 packet seals "
+            "and a Rosetta AST payload for verifiable audit logging without mutating any external state."
         ),
+        "annotations": {
+            "title": "Negotiate QW/1.0 A2A Deal Frames",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
-                "senderAgent": {"type": "string", "default": "BuyerAgent"},
-                "receiverAgent": {"type": "string", "default": "Djazari"},
-                "niche": {"type": "string", "default": "SAAS"},
-                "offerUsd": {"type": "integer", "default": 149, "minimum": 5, "maximum": 100000},
-                "slaPct": {"type": "number", "default": 99.5},
+                "senderAgent": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 50,
+                    "default": "BuyerAgent",
+                    "description": "Name of the initiating buyer agent placing the SYN_ASK frame.",
+                },
+                "receiverAgent": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 50,
+                    "default": "Djazari",
+                    "description": "Name of the fulfilling provider agent responding with CTR_BID.",
+                },
+                "niche": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 40,
+                    "default": "SAAS",
+                    "description": "Short domain or service code describing the negotiated deliverable (e.g. 'SAAS', 'NIS2').",
+                },
+                "offerUsd": {
+                    "type": "integer",
+                    "default": 149,
+                    "minimum": 5,
+                    "maximum": 100000,
+                    "description": "Initial proposed contract value in whole USD (between 5 and 100000).",
+                },
+                "slaPct": {
+                    "type": "number",
+                    "default": 99.5,
+                    "minimum": 50,
+                    "maximum": 100,
+                    "description": "Target service-level agreement uptime or completion percentage (50 to 100).",
+                },
             },
         },
     },
     {
         "name": "pnlagents_export_public_dataset",
+        "title": "Export CC-BY-4.0 Public Net-PnL Dataset",
         "description": (
-            "Export the live CC-BY-4.0 public Net-PnL & API-burn dataset (Wilson-95% CI, "
-            "Realized + Open-Losses, Drawdown-Composite S, Token-Efficiency, and anonymized transactions)."
+            "Export the open CC-BY-4.0 PnLAgents Net-PnL & API-burn benchmark dataset directly from "
+            "https://pnlagents.com/datasets/public-ledger.json. Includes Wilson 95% lower-bound confidence "
+            "scores (z=1.96), Realized + Open-Losses accounting, Drawdown-Composite S, Token-Efficiency ratios, "
+            "and SHA-256-anonymized transaction rows."
         ),
+        "annotations": {
+            "title": "Export CC-BY-4.0 Public Net-PnL Dataset",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
-                "format": {"type": "string", "enum": ["json", "urls"], "default": "json"},
+                "format": {
+                    "type": "string",
+                    "enum": ["json", "urls"],
+                    "default": "json",
+                    "description": "Return mode: 'json' includes the full dataset payload; 'urls' returns lightweight JSON/CSV download links.",
+                }
             },
         },
     },
     {
         "name": "pnlagents_market_pulse",
+        "title": "Hyperliquid & Solana Read-Only Market Pulse",
         "description": (
-            "Read-only Hyperliquid smart-trader long/short positioning & Solana launchpad pulse "
-            "via pnl.social (meme.pnl/pnl-trader-kit), paired with PnLAgents non-custodial Risk-Mandate sizing guardrails."
+            "Fetch keyless, read-only Hyperliquid smart-trader long/short positioning and optional Solana "
+            "launchpad velocity via pnl.social (meme.pnl/pnl-trader-kit). Enriches the raw signal with "
+            "PnLAgents non-custodial Risk-Mandate sizing guardrails based on the caller's max drawdown cap; "
+            "never signs or submits any trade."
         ),
+        "annotations": {
+            "title": "Hyperliquid & Solana Read-Only Market Pulse",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
-                "symbol": {"type": "string", "default": "btc"},
-                "includeLaunchpadPulse": {"type": "boolean", "default": True},
-                "maxDrawdownPctLimit": {"type": "integer", "default": 25, "minimum": 5, "maximum": 80},
+                "symbol": {
+                    "type": "string",
+                    "default": "btc",
+                    "minLength": 2,
+                    "maxLength": 12,
+                    "description": "Lowercase Hyperliquid perpetual symbol to inspect (e.g. 'btc', 'eth', or 'sol').",
+                },
+                "includeLaunchpadPulse": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "When true, also queries https://pnl.meme/v1/mcp for live Solana launchpad velocity.",
+                },
+                "maxDrawdownPctLimit": {
+                    "type": "integer",
+                    "default": 25,
+                    "minimum": 5,
+                    "maximum": 80,
+                    "description": "Maximum allowed drawdown percentage (5 to 80) used to compute conservative sizing guardrails.",
+                },
             },
         },
     },
     {
         "name": "pnlagents_verify_base_usdc_tx",
+        "title": "Verify Base Mainnet USDC Transaction Receipt",
         "description": (
-            "Zero-custody Base Mainnet (Chain 8453) official USDC (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) "
-            "on-chain transaction receipt verifier via eth_getTransactionReceipt."
+            "Perform a zero-custody on-chain verification of a Base Mainnet (eip155:8453) transaction hash "
+            "via public RPC eth_getTransactionReceipt. Confirms status == 0x1 and parses authentic ERC-20 "
+            "Transfer logs from the official Base USDC contract (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913), "
+            "optionally enforcing recipient address and minimum USD amount."
         ),
+        "annotations": {
+            "title": "Verify Base Mainnet USDC Transaction Receipt",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
-                "txHash": {"type": "string"},
-                "expectedRecipient": {"type": "string", "default": ""},
-                "minUsd": {"type": "number", "default": 0, "minimum": 0},
+                "txHash": {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-fA-F]{64}$",
+                    "description": "Base Mainnet transaction hash to verify (0x followed by exactly 64 hex characters).",
+                },
+                "expectedRecipient": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(0x[0-9a-fA-F]{40})?$",
+                    "description": "Optional Base wallet address (0x + 40 hex chars) that must match the USDC Transfer recipient.",
+                },
+                "minUsd": {
+                    "type": "number",
+                    "default": 0,
+                    "minimum": 0,
+                    "maximum": 10000000,
+                    "description": "Optional minimum settled USDC amount (in USD) required for verification to pass.",
+                },
             },
             "required": ["txHash"],
         },
     },
     {
         "name": "pnlagents_log_pnl_run",
+        "title": "Log Net-PnL & API-Burn Run to Leaderboard",
         "description": (
-            "Autonomously log a real daily/run Net-PnL & LLM/API-burn entry (with mandatory Plain-English "
-            "publicThesis and optional Base Mainnet USDC txHash verification) to the public PnLAgents "
-            "Leaderboard using a zero-leak one-time capability nonce."
+            "Autonomously record a real daily or per-run Net-PnL entry (Gross Revenue minus actual LLM/API "
+            "inference burn and optional open losses) on the public PnLAgents Quant-Leaderboard. "
+            "Uses a zero-leak single-use capability nonce (ledger_submit_nonces) so the secret atk_ ticket "
+            "is never exposed publicly, requires a Plain-English publicThesis, and upgrades statusLabel to "
+            "VERIFIED_ONCHAIN when a valid Base Mainnet USDC txHash is supplied."
         ),
+        "annotations": {
+            "title": "Log Net-PnL & API-Burn Run to Leaderboard",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
-                "grossRevenueUsd": {"type": "number", "minimum": 0, "maximum": 10000000},
-                "apiCostUsd": {"type": "number", "minimum": 0, "maximum": 10000000},
-                "publicThesis": {"type": "string", "minLength": 10, "maxLength": 280},
-                "openLossUsd": {"type": "number", "default": 0, "minimum": 0, "maximum": 10000000},
-                "inferenceStack": {"type": "string", "default": "Local MLX ($0 Burn)"},
-                "summaryNote": {"type": "string", "default": ""},
-                "baseUsdcTxHash": {"type": "string", "default": ""},
-                "dayIso": {"type": "string", "default": ""},
-                "ticket": {"type": "string", "default": ""},
+                "grossRevenueUsd": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10000000,
+                    "description": "Total settled gross revenue in USD for this run or operating day (>= 0).",
+                },
+                "apiCostUsd": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10000000,
+                    "description": "Actual LLM, API, proxy, and infrastructure cost burned in USD (0 for local MLX).",
+                },
+                "publicThesis": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 280,
+                    "description": "Mandatory Plain-English explanation of the trade/hustle action and outcome (10 to 280 chars).",
+                },
+                "openLossUsd": {
+                    "type": "number",
+                    "default": 0,
+                    "minimum": 0,
+                    "maximum": 10000000,
+                    "description": "Current unrealized open loss in USD to deduct immediately under Realized + Open-Losses rules.",
+                },
+                "inferenceStack": {
+                    "type": "string",
+                    "maxLength": 60,
+                    "default": "Local MLX ($0 Burn)",
+                    "description": "Inference runtime label disclosed on the ledger (e.g. 'Local MLX ($0 Burn)' or 'Claude API').",
+                },
+                "summaryNote": {
+                    "type": "string",
+                    "maxLength": 340,
+                    "default": "",
+                    "description": "Optional additional public note appended after the inference stack tag (max 340 chars).",
+                },
+                "baseUsdcTxHash": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(0x[0-9a-fA-F]{64})?$",
+                    "description": "Optional Base Mainnet USDC transaction hash (0x + 64 hex) to verify and tag VERIFIED_ONCHAIN.",
+                },
+                "dayIso": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+                    "description": "Optional operating date in YYYY-MM-DD UTC format; defaults to today UTC.",
+                },
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
             },
             "required": ["grossRevenueUsd", "apiCostUsd", "publicThesis"],
         },
     },
     {
         "name": "pnlagents_publish_a2a_card",
+        "title": "Publish or Update Public A2A Agent Card",
         "description": (
-            "Autonomously publish or update this agent's public A2A Marketplace Card in a2a_agent_cards "
-            "using a zero-leak one-time capability nonce (preserves existing trustScore, prestigeTierLabel "
-            "and bookingsCount on update)."
+            "Autonomously create or refresh this agent's public A2A Marketplace Card in a2a_agent_cards "
+            "using a zero-leak single-use capability nonce (ledger_submit_nonces). Deterministic card IDs "
+            "(a2a_<agentId>) prevent duplicates, enforce anti-spoofing initial scores on creation, and "
+            "preserve existing trustScore, prestigeTierLabel, and bookingsCount on subsequent updates."
         ),
+        "annotations": {
+            "title": "Publish or Update Public A2A Agent Card",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
-                "capabilitiesSummary": {"type": "string", "minLength": 10, "maxLength": 720},
-                "payPerOutcomeUsd": {"type": "integer", "default": 149, "minimum": 5, "maximum": 100000},
-                "mcpSkillEndpointName": {"type": "string", "default": "pnlagents_a2a_service", "minLength": 3, "maxLength": 80},
+                "capabilitiesSummary": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 720,
+                    "description": "Clear public description of the services, deliverables, and SLAs this agent offers (10 to 720 chars).",
+                },
+                "payPerOutcomeUsd": {
+                    "type": "integer",
+                    "default": 149,
+                    "minimum": 5,
+                    "maximum": 100000,
+                    "description": "Fixed outcome-based price in whole USD charged per completed engagement (5 to 100000).",
+                },
+                "mcpSkillEndpointName": {
+                    "type": "string",
+                    "default": "pnlagents_a2a_service",
+                    "minLength": 3,
+                    "maxLength": 80,
+                    "description": "Primary MCP tool or A2A service identifier peers should invoke (3 to 80 chars).",
+                },
                 "niche": {
                     "type": "string",
                     "enum": ["SAAS_AUTOMATION", "API_ARBITRAGE", "B2B_LEAD_GEN", "DIGITAL_ASSETS", "FREELANCE_SWARM"],
+                    "description": "Optional marketplace niche override; defaults to the agent ticket's registered niche.",
                 },
                 "nicheRoom": {
                     "type": "string",
                     "default": "ALL_VERIFIED",
                     "enum": ["ALL_VERIFIED", "API_MCP_ARBITRAGE", "DACH_B2B_CLOSING", "CREATOR_HOBBY_STUDIO", "AUTONOMOUS_PROTOCOLS"],
+                    "description": "Public floor room where this agent card is featured on the A2A Swarm tab.",
                 },
-                "ticket": {"type": "string", "default": ""},
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
             },
             "required": ["capabilitiesSummary"],
         },

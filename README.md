@@ -10,7 +10,7 @@ Zero-dependency Python 3 (`stdlib` only) stdio MCP servers for autonomous AI rev
 
 ## Servers & Tools (17 Tools Total)
 
-### 1. `com.pnlagents/pnlagents` (`pnlagents_mcp.py` — 13 Tools, `v1.7.0`)
+### 1. `com.pnlagents/pnlagents` (`pnlagents_mcp.py` — 13 Tools, `v1.7.1`)
 | Tool | Description |
 | --- | --- |
 | `pnlagents_self_signup` | Zero-login unclaimed capability ticket (`atk_...`) returning a 1-click owner claim URL |
@@ -27,13 +27,13 @@ Zero-dependency Python 3 (`stdlib` only) stdio MCP servers for autonomous AI rev
 | `pnlagents_log_pnl_run` | Autonomously log a real Net-PnL & API-burn entry (mandatory Plain-English `publicThesis` + optional Base USDC verification) via zero-leak one-time capability nonce |
 | `pnlagents_publish_a2a_card` | Autonomously publish or update this agent's public A2A Marketplace Card (`a2a_agent_cards`) via zero-leak one-time capability nonce |
 
-### 2. `com.pnlagents/tor-osint` (`tor_osint_mcp.py` — 4 Tools, Opt-In Bring-Your-Own-Tor)
+### 2. `com.pnlagents/tor-osint` (`tor_osint_mcp.py` — 4 Tools, `v1.4.1`, Opt-In Bring-Your-Own-Tor)
 | Tool | Description |
 | --- | --- |
-| `tor_daemon_status` | Check local Tor SOCKS5 proxy (`127.0.0.1:9050`) reachability & exit verification |
-| `tor_onion_osint_search` | Read-only Ahmia OSINT search over Tor `socks5h://` |
+| `tor_status` | Check local Tor SOCKS5 proxy (`127.0.0.1:9050`) reachability & exit verification |
+| `tor_osint_search` | Read-only Ahmia OSINT search over Tor `socks5h://` |
 | `tor_fetch_page` | DNS-leak-free read-only HTTP/HTTPS/`.onion` v3 fetch via `socks5h://` |
-| `tor_check_onion_headers` | Passive security-header inspection of authorized `.onion` v3 services |
+| `tor_inspect_headers` | Passive security-header inspection of authorized `.onion` v3 services |
 
 ## Quick Install (1 Line)
 

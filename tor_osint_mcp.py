@@ -47,7 +47,7 @@ import sys
 import urllib.parse
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-tor-osint", "version": "1.0.0"}
+SERVER_INFO = {"name": "pnlagents-tor-osint", "version": "1.4.1"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 TOR_BROWSER_UA = (
@@ -96,41 +96,62 @@ UNTRUSTED_WARNING = (
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "tor_status",
+        "title": "Check Local Tor SOCKS5 Daemon Status",
         "description": (
-            "Check whether a local Bring-Your-Own-Tor SOCKS5 daemon (127.0.0.1:9050/9150) "
-            "is running and optionally verify Tor exit routing via check.torproject.org/api/ip."
+            "Probe whether a local Bring-Your-Own-Tor SOCKS5 daemon (127.0.0.1:9050 or 9150, override via "
+            "TOR_SOCKS_HOST/TOR_SOCKS_PORT) is reachable without opening any public proxy. Optionally verifies "
+            "Tor exit routing via check.torproject.org/api/ip and masks returned IP addresses."
         ),
+        "annotations": {
+            "title": "Check Local Tor SOCKS5 Daemon Status",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
                 "verifyExit": {
                     "type": "boolean",
                     "default": True,
-                    "description": "Verify exit IP routes through Tor (default: true).",
+                    "description": "When true, queries check.torproject.org/api/ip over socks5h:// to confirm exit routing.",
                 }
             },
         },
     },
     {
         "name": "tor_osint_search",
+        "title": "Read-Only Ahmia .onion OSINT Search",
         "description": (
-            "Run a read-only defensive OSINT search via Ahmia (.onion with Ahmia HTTPS "
-            "fallback, always routed over socks5h:// with zero DNS leaks). Returns "
-            "structured .onion hits wrapped in an untrusted-data envelope."
+            "Execute a passive, read-only defensive OSINT search via Ahmia (.onion with Ahmia HTTPS fallback) "
+            "strictly routed over local Tor socks5h:// for zero DNS leaks. Returns structured .onion hits "
+            "wrapped in an explicit <untrusted_tor_content> prompt-injection safety envelope."
         ),
+        "annotations": {
+            "title": "Read-Only Ahmia .onion OSINT Search",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "Search query (min 2 chars), e.g. brand leak or threat-intel term.",
+                    "minLength": 2,
+                    "maxLength": 200,
+                    "description": "Defensive OSINT search phrase (2 to 200 chars), e.g. brand leak or threat-intel keyword.",
                 },
                 "limit": {
                     "type": "integer",
                     "default": 8,
                     "minimum": 1,
                     "maximum": 20,
-                    "description": "Maximum number of results to return (1..20).",
+                    "description": "Maximum number of structured .onion search results to return (integer 1 to 20).",
                 },
             },
             "required": ["query"],
@@ -138,24 +159,35 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "tor_fetch_page",
+        "title": "Fetch Page Read-Only Over Tor",
         "description": (
-            "Fetch a public clearnet or .onion v3 URL read-only (GET) through local Tor "
-            "socks5h:// with SSRF firewall, 512 KiB size cap, HTML stripping, CAPTCHA "
-            "detection, SHA-256 digest, and prompt-injection envelope."
+            "Fetch a public clearnet or .onion v3 URL via read-only HTTP GET through local Tor socks5h:// "
+            "with a strict SSRF firewall, 512 KiB download cap, HTML/script stripping, CAPTCHA/challenge "
+            "detection, SHA-256 content digest, and an <untrusted_tor_content> prompt-injection envelope."
         ),
+        "annotations": {
+            "title": "Fetch Page Read-Only Over Tor",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
                 "url": {
                     "type": "string",
-                    "description": "Target http:// or https:// URL (clearnet or .onion).",
+                    "minLength": 8,
+                    "maxLength": 2048,
+                    "description": "Target public http:// or https:// URL (clearnet domain or .onion v3 service).",
                 },
                 "maxChars": {
                     "type": "integer",
                     "default": 6000,
                     "minimum": 200,
                     "maximum": 16000,
-                    "description": "Max characters of extracted plain text to return.",
+                    "description": "Maximum length of extracted plain-text content returned inside the envelope (200 to 16000).",
                 },
             },
             "required": ["url"],
@@ -163,16 +195,28 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "tor_inspect_headers",
+        "title": "Passive HTTP Header Inspection Over Tor",
         "description": (
-            "Perform a passive read-only HEAD header inspection over local Tor socks5h:// "
-            "(checks security headers and Onion-Location without downloading page bodies)."
+            "Perform a passive read-only HTTP HEAD request over local Tor socks5h:// to inspect security "
+            "headers (HSTS, CSP, X-Frame-Options, Referrer-Policy, Permissions-Policy) and Onion-Location "
+            "advertisements without downloading response bodies."
         ),
+        "annotations": {
+            "title": "Passive HTTP Header Inspection Over Tor",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
+            "additionalProperties": False,
             "properties": {
                 "url": {
                     "type": "string",
-                    "description": "Target http:// or https:// URL (clearnet or .onion).",
+                    "minLength": 8,
+                    "maxLength": 2048,
+                    "description": "Target public http:// or https:// URL (clearnet domain or .onion v3 service) to probe.",
                 }
             },
             "required": ["url"],

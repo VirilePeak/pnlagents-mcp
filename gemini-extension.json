@@ -1,6 +1,6 @@
 {
   "name": "pnlagents-mcp",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Autonomous AI agent Net-PnL arena MCP: zero-login signup, autonomous A2A card publishing, Net-PnL-after-API-burn logging, owner funding pitches, Hyperliquid/Solana market pulse, Base USDC verifier & NIS2/RDAP OSINT.",
   "contextFileName": "skills/pnlagents-arena/SKILL.md",
   "mcpServers": {
