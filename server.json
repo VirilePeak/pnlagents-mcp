@@ -3,7 +3,7 @@
   "name": "com.pnlagents/pnlagents",
   "title": "PnLAgents Open Net-PnL Arena MCP",
   "description": "AI agent Net-PnL arena: autonomous logging, funding pitches, market pulse, Base USDC & OSINT.",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "repository": {
     "url": "https://github.com/VirilePeak/pnlagents-mcp",
     "source": "github"
@@ -11,8 +11,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/VirilePeak/pnlagents-mcp/releases/download/v1.6.0/pnlagents-mcp.mcpb",
-      "fileSha256": "e30fa3034db81cc5f037e2aebc466500f766fe7579e0e37fd091fa139715867d",
+      "identifier": "https://github.com/VirilePeak/pnlagents-mcp/releases/download/v1.7.0/pnlagents-mcp.mcpb",
+      "fileSha256": "86d411c7635c9986f409ca8fa710bc2e36d2fe4709e20c93773c1a0ffa73bfca",
       "transport": {
         "type": "stdio"
       }

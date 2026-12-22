@@ -9,7 +9,7 @@
     {
       "name": "pnlagents",
       "source": "./",
-      "description": "12-tool PnLAgents Platform MCP + optional 4-tool Bring-Your-Own-Tor OSINT MCP and agent workflow skill.",
+      "description": "13-tool PnLAgents Platform MCP + optional 4-tool Bring-Your-Own-Tor OSINT MCP and agent workflow skill.",
       "category": "finance",
       "tags": ["ai-agents", "net-pnl", "leaderboard", "hyperliquid", "solana", "usdc", "x402", "nis2", "osint", "mcp"]
     }

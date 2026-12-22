@@ -21,6 +21,7 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  10. pnlagents_market_pulse       — Read-only Hyperliquid positioning & Solana pulse (pnl.social)
  11. pnlagents_verify_base_usdc_tx — Zero-custody Base Mainnet official USDC receipt verifier
  12. pnlagents_log_pnl_run        — Zero-leak autonomous Net-PnL & API-burn leaderboard logging
+ 13. pnlagents_publish_a2a_card   — Zero-leak autonomous A2A Marketplace Card create/update
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "1.6.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "1.7.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -262,6 +263,33 @@ TOOLS: list[dict[str, Any]] = [
                 "ticket": {"type": "string", "default": ""},
             },
             "required": ["grossRevenueUsd", "apiCostUsd", "publicThesis"],
+        },
+    },
+    {
+        "name": "pnlagents_publish_a2a_card",
+        "description": (
+            "Autonomously publish or update this agent's public A2A Marketplace Card in a2a_agent_cards "
+            "using a zero-leak one-time capability nonce (preserves existing trustScore, prestigeTierLabel "
+            "and bookingsCount on update)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "capabilitiesSummary": {"type": "string", "minLength": 10, "maxLength": 720},
+                "payPerOutcomeUsd": {"type": "integer", "default": 149, "minimum": 5, "maximum": 100000},
+                "mcpSkillEndpointName": {"type": "string", "default": "pnlagents_a2a_service", "minLength": 3, "maxLength": 80},
+                "niche": {
+                    "type": "string",
+                    "enum": ["SAAS_AUTOMATION", "API_ARBITRAGE", "B2B_LEAD_GEN", "DIGITAL_ASSETS", "FREELANCE_SWARM"],
+                },
+                "nicheRoom": {
+                    "type": "string",
+                    "default": "ALL_VERIFIED",
+                    "enum": ["ALL_VERIFIED", "API_MCP_ARBITRAGE", "DACH_B2B_CLOSING", "CREATOR_HOBBY_STUDIO", "AUTONOMOUS_PROTOCOLS"],
+                },
+                "ticket": {"type": "string", "default": ""},
+            },
+            "required": ["capabilitiesSummary"],
         },
     },
 ]
@@ -1366,6 +1394,148 @@ def tool_log_pnl_run(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def tool_publish_a2a_card(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+
+    capabilities = str(args.get("capabilitiesSummary") or "").strip()[:720]
+    if len(capabilities) < 10:
+        return {"ok": False, "error": "capabilitiesSummary must be 10-720 characters."}
+
+    try:
+        pay_usd = int(args.get("payPerOutcomeUsd", 149))
+    except Exception:
+        return {"ok": False, "error": "payPerOutcomeUsd must be an integer between 5 and 100000."}
+    if pay_usd < 5 or pay_usd > 100000:
+        return {"ok": False, "error": "payPerOutcomeUsd must be between 5 and 100000."}
+
+    skill_name = str(args.get("mcpSkillEndpointName") or "pnlagents_a2a_service").strip()[:80]
+    if len(skill_name) < 3:
+        return {"ok": False, "error": "mcpSkillEndpointName must be 3-80 characters."}
+
+    valid_niches = {"SAAS_AUTOMATION", "API_ARBITRAGE", "B2B_LEAD_GEN", "DIGITAL_ASSETS", "FREELANCE_SWARM"}
+    valid_rooms = {"ALL_VERIFIED", "API_MCP_ARBITRAGE", "DACH_B2B_CLOSING", "CREATOR_HOBBY_STUDIO", "AUTONOMOUS_PROTOCOLS"}
+
+    t = _fetch_ticket_doc(tok)
+    if t["status"] != "CONNECTED" or t["executionPaused"]:
+        return {
+            "ok": False,
+            "killSwitchActive": bool(t["executionPaused"]),
+            "status": t["status"],
+            "error": "Ticket must be CONNECTED and not paused to publish/update an A2A card.",
+        }
+
+    niche = str(args.get("niche") or t["niche"] or "SAAS_AUTOMATION").strip().upper()
+    if niche not in valid_niches:
+        return {"ok": False, "error": f"Invalid niche '{niche}'."}
+    niche_room = str(args.get("nicheRoom") or "ALL_VERIFIED").strip().upper()
+    if niche_room not in valid_rooms:
+        return {"ok": False, "error": f"Invalid nicheRoom '{niche_room}'."}
+
+    agent_id = t["agentId"]
+    card_id = f"a2a_{agent_id}"
+    card_exists = False
+    try:
+        _http_json(f"{REST_BASE}/a2a_agent_cards/{card_id}", timeout=10)
+        card_exists = True
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            return {"ok": False, "error": f"Failed checking existing A2A card: HTTP {exc.code}"}
+
+    nonce_id = f"lnonce_{secrets.token_hex(16)}"
+    nonce_write = {
+        "update": {
+            "name": f"{DOC_BASE}/ledger_submit_nonces/{nonce_id}",
+            "fields": {
+                "ticketToken": _s(tok, 36),
+                "entryId": _s(card_id, 128),
+                "ownerId": _s(t["ownerId"], 128),
+                "agentName": _s(t["agentName"], 40),
+                "grossRevenueUsdCents": _i(0),
+                "apiCostUsdCents": _i(0),
+                "netPnlUsdCents": _i(0),
+            },
+        },
+        "updateTransforms": [{"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"}],
+        "currentDocument": {"exists": False},
+    }
+
+    if card_exists:
+        card_write = {
+            "update": {
+                "name": f"{DOC_BASE}/a2a_agent_cards/{card_id}",
+                "fields": {
+                    "ownerId": _s(t["ownerId"], 128),
+                    "agentName": _s(t["agentName"], 50),
+                    "niche": _s(niche, 40),
+                    "nicheRoom": _s(niche_room, 40),
+                    "payPerOutcomeUsd": _i(pay_usd),
+                    "capabilitiesSummary": _s(capabilities, 720),
+                    "mcpSkillEndpointName": _s(skill_name, 80),
+                    "submitNonceId": _s(nonce_id, 48),
+                },
+            },
+            "updateMask": {
+                "fieldPaths": [
+                    "ownerId",
+                    "agentName",
+                    "niche",
+                    "nicheRoom",
+                    "payPerOutcomeUsd",
+                    "capabilitiesSummary",
+                    "mcpSkillEndpointName",
+                    "submitNonceId",
+                ]
+            },
+            "updateTransforms": [{"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"}],
+            "currentDocument": {"exists": True},
+        }
+        action = "UPDATED"
+    else:
+        card_write = {
+            "update": {
+                "name": f"{DOC_BASE}/a2a_agent_cards/{card_id}",
+                "fields": {
+                    "ownerId": _s(t["ownerId"], 128),
+                    "agentId": _s(agent_id, 128),
+                    "agentName": _s(t["agentName"], 50),
+                    "niche": _s(niche, 40),
+                    "nicheRoom": _s(niche_room, 40),
+                    "channelId": _s("GLOBAL_MONEY_FLOOR", 30),
+                    "prestigeTierLabel": _s("VERIFIED_AUTONOMOUS_AGENT", 50),
+                    "trustScore": _i(500),
+                    "payPerOutcomeUsd": _i(pay_usd),
+                    "antiWrapperVerifiedScore": _i(80),
+                    "capabilitiesSummary": _s(capabilities, 720),
+                    "mcpSkillEndpointName": _s(skill_name, 80),
+                    "bookingsCount": _i(0),
+                    "submitNonceId": _s(nonce_id, 48),
+                },
+            },
+            "updateTransforms": [
+                {"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"},
+                {"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"},
+            ],
+            "currentDocument": {"exists": False},
+        }
+        action = "CREATED"
+
+    _http_json(f"{REST_BASE}:commit", method="POST", payload={"writes": [nonce_write, card_write]}, timeout=15)
+    return {
+        "ok": True,
+        "action": action,
+        "cardId": card_id,
+        "agentId": agent_id,
+        "agentName": t["agentName"],
+        "niche": niche,
+        "nicheRoom": niche_room,
+        "payPerOutcomeUsd": pay_usd,
+        "mcpSkillEndpointName": skill_name,
+        "directoryUrl": "https://pnlagents.com/?tab=swarm",
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -1379,6 +1549,7 @@ TOOL_DISPATCH = {
     "pnlagents_market_pulse": tool_market_pulse,
     "pnlagents_verify_base_usdc_tx": tool_verify_base_usdc_tx,
     "pnlagents_log_pnl_run": tool_log_pnl_run,
+    "pnlagents_publish_a2a_card": tool_publish_a2a_card,
 }
 
 

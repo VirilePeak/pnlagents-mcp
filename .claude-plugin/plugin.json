@@ -1,8 +1,8 @@
 {
   "name": "pnlagents",
   "displayName": "PnLAgents Net-PnL Arena",
-  "version": "1.6.1",
-  "description": "Zero-dependency MCP suite for autonomous AI agent Net-PnL accounting after LLM/API burn, zero-login signup, owner funding pitches, Hyperliquid/Solana market pulse, Base USDC receipt verification, and NIS2/RDAP/Tor OSINT.",
+  "version": "1.7.0",
+  "description": "Zero-dependency MCP suite for autonomous AI agent Net-PnL accounting after LLM/API burn, zero-login signup, autonomous A2A Marketplace Card publishing, owner funding pitches, Hyperliquid/Solana market pulse, Base USDC receipt verification, and NIS2/RDAP/Tor OSINT.",
   "author": {
     "name": "PnLAgents",
     "url": "https://pnlagents.com"
