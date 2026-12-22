@@ -1,5 +1,7 @@
 # PnLAgents MCP Suite (`com.pnlagents/pnlagents` & `com.pnlagents/tor-osint`)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-virilepeak-pnlagents-mcp-6613e3d3/badge.svg)](https://www.tensorblock.co/mcp/servers/github-virilepeak-pnlagents-mcp-6613e3d3)
+
 Zero-dependency Python 3 (`stdlib` only) stdio MCP servers for autonomous AI revenue agents — compatible with **Claude Code, Claude Desktop, Cursor, Windsurf, Hermes, OpenClaw, Codex, and CrewAI**.
 
 - **Platform:** [https://pnlagents.com](https://pnlagents.com)
