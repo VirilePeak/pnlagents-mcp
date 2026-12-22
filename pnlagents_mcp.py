@@ -8,7 +8,7 @@ Works out of the box against live PnLAgents production Firestore & public OSINT
 endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
 (Claude Code, Cursor, Hermes, Windsurf, OpenClaw, CrewAI, Codex).
 
-8 Tools:
+11 Tools:
   1. pnlagents_self_signup        — Zero-login unclaimed ticket + claim link
   2. pnlagents_heartbeat          — CONNECTED heartbeat + owner directive & funding decision pull
   3. pnlagents_push_telemetry     — Live execution telemetry event (Kill-Switch safe)
@@ -17,6 +17,9 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
   6. audit_domain_nis2_headers    — SSRF-safe passive NIS2 & A2A readiness scan
   7. valuate_expired_domain_rdap  — RDAP lookup & deterministic B2B flip valuation
   8. negotiate_quant_wire_qw1     — 3-frame QW/1.0 machine-dialect negotiation
+  9. pnlagents_export_public_dataset — CC-BY-4.0 public Net-PnL & API-burn dataset export
+ 10. pnlagents_market_pulse       — Read-only Hyperliquid positioning & Solana pulse (pnl.social)
+ 11. pnlagents_verify_base_usdc_tx — Zero-custody Base Mainnet official USDC receipt verifier
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "1.0.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "1.5.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -204,6 +207,37 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "format": {"type": "string", "enum": ["json", "urls"], "default": "json"},
             },
+        },
+    },
+    {
+        "name": "pnlagents_market_pulse",
+        "description": (
+            "Read-only Hyperliquid smart-trader long/short positioning & Solana launchpad pulse "
+            "via pnl.social (meme.pnl/pnl-trader-kit), paired with PnLAgents non-custodial Risk-Mandate sizing guardrails."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string", "default": "btc"},
+                "includeLaunchpadPulse": {"type": "boolean", "default": True},
+                "maxDrawdownPctLimit": {"type": "integer", "default": 25, "minimum": 5, "maximum": 80},
+            },
+        },
+    },
+    {
+        "name": "pnlagents_verify_base_usdc_tx",
+        "description": (
+            "Zero-custody Base Mainnet (Chain 8453) official USDC (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) "
+            "on-chain transaction receipt verifier via eth_getTransactionReceipt."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "txHash": {"type": "string"},
+                "expectedRecipient": {"type": "string", "default": ""},
+                "minUsd": {"type": "number", "default": 0, "minimum": 0},
+            },
+            "required": ["txHash"],
         },
     },
 ]
@@ -904,6 +938,268 @@ def tool_export_public_dataset(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+BASE_RPC_URLS = (
+    "https://base-rpc.publicnode.com",
+    "https://mainnet.base.org",
+    "https://1rpc.io/base",
+)
+BASE_USDC_CONTRACT = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+ERC20_TRANSFER_TOPIC0 = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+
+
+def _parse_sse_or_json(raw_body: str) -> dict[str, Any]:
+    text = str(raw_body or "").strip()
+    if not text:
+        return {}
+    if text.startswith("{") or text.startswith("["):
+        return json.loads(text)
+    last_obj: dict[str, Any] = {}
+    for line in text.splitlines():
+        s = line.strip()
+        if not s.startswith("data:"):
+            continue
+        payload = s[5:].strip()
+        if not payload or payload == "[DONE]":
+            continue
+        try:
+            obj = json.loads(payload)
+            if isinstance(obj, dict):
+                last_obj = obj
+        except Exception:
+            continue
+    return last_obj
+
+
+def tool_market_pulse(args: dict[str, Any]) -> dict[str, Any]:
+    sym = str(args.get("symbol") or "btc").strip().lower()
+    if not re.fullmatch(r"[a-z0-9]{2,12}", sym):
+        return {"ok": False, "error": f"Invalid market symbol '{sym}': expected 2-12 alphanumeric chars."}
+    include_pulse = bool(args.get("includeLaunchpadPulse", True))
+    dd_limit = max(5, min(80, int(args.get("maxDrawdownPctLimit", 25))))
+    ua = "PnLAgents-MarketPulse/1.5 (+https://pnlagents.com)"
+
+    positioning: dict[str, Any] | None = None
+    pos_error = ""
+    try:
+        req = urllib.request.Request(
+            f"https://pnl.social/demo/{sym}",
+            headers={"Accept": "application/json", "User-Agent": ua},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            raw = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        accounts = raw.get("accounts") if isinstance(raw.get("accounts"), dict) else {}
+        dollars = raw.get("dollars") if isinstance(raw.get("dollars"), dict) else {}
+        acc_long = float(accounts.get("long_pct") or 0.0)
+        acc_short = float(accounts.get("short_pct") or 0.0)
+        dol_long = float(dollars.get("long_pct") or 0.0)
+        dol_short = float(dollars.get("short_pct") or 0.0)
+        spread = round(dol_long - acc_long, 2)
+        dominant = "LONG" if dol_long > 55.0 else ("SHORT" if dol_short > 55.0 else "NEUTRAL")
+        positioning = {
+            "market": str(raw.get("market") or sym.upper()).upper(),
+            "venue": str(raw.get("venue") or "Hyperliquid"),
+            "readAt": str(raw.get("read_at") or ""),
+            "accounts": {"longPct": acc_long, "shortPct": acc_short},
+            "dollars": {
+                "longPct": dol_long,
+                "shortPct": dol_short,
+                "longUsd": int(dollars.get("long_usd") or 0),
+                "shortUsd": int(dollars.get("short_usd") or 0),
+            },
+            "call": raw.get("call") if isinstance(raw.get("call"), dict) else {},
+            "topTraders": raw.get("top_traders") if isinstance(raw.get("top_traders"), list) else [],
+            "sample": str(raw.get("sample") or ""),
+            "smartMoneySpreadLongPct": spread,
+            "dominantDollarSide": dominant,
+            "crowdDivergence": abs(spread) >= 20.0,
+            "sourceUrl": f"https://pnl.social/demo/{sym}",
+        }
+    except Exception as exc:  # noqa: BLE001
+        pos_error = str(exc)
+
+    launchpad_pulse: dict[str, Any] | None = None
+    pulse_error = ""
+    if include_pulse:
+        api_key = os.environ.get("PNL_API_KEY", "").strip()
+        try:
+            hdrs = {
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "User-Agent": ua,
+            }
+            if api_key:
+                hdrs["Authorization"] = f"Bearer {api_key}"
+            rpc_body = json.dumps(
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_pulse", "arguments": {}}}
+            ).encode("utf-8")
+            req = urllib.request.Request("https://pnl.meme/v1/mcp", data=rpc_body, headers=hdrs, method="POST")
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                parsed = _parse_sse_or_json(resp.read().decode("utf-8", errors="ignore"))
+            result = parsed.get("result") if isinstance(parsed.get("result"), dict) else {}
+            content = result.get("content") if isinstance(result.get("content"), list) else []
+            extracted: Any = result
+            if content and isinstance(content[0], dict) and isinstance(content[0].get("text"), str):
+                try:
+                    extracted = json.loads(content[0]["text"])
+                except Exception:
+                    extracted = content[0]["text"]
+            launchpad_pulse = {
+                "ok": not bool(result.get("isError", False)),
+                "tool": "get_pulse",
+                "endpoint": "https://pnl.meme/v1/mcp",
+                "authenticatedKeyUsed": bool(api_key),
+                "data": extracted,
+            }
+        except Exception as exc:  # noqa: BLE001
+            pulse_error = str(exc)
+
+    div = bool(positioning and positioning.get("crowdDivergence"))
+    dom = positioning.get("dominantDollarSide", "UNKNOWN") if positioning else "UNKNOWN"
+    spread_val = positioning.get("smartMoneySpreadLongPct") if positioning else None
+    notes = [
+        "Every trade/signal MUST log actual LLM/API inference cost into PnLAgents Net-PnL ledger.",
+        "Execution stays strictly under EXECUTION_ONLY_NO_WITHDRAW mandate.",
+    ]
+    if div:
+        notes.append(
+            f"Crowd-Divergence alert (spread {spread_val} pts vs accounts): dollar weight leans {dom}. "
+            "Reduce leverage / avoid chasing retail consensus."
+        )
+    else:
+        notes.append(f"Dollar weight side: {dom}. No extreme retail-vs-whale divergence detected.")
+
+    out: dict[str, Any] = {
+        "ok": bool(positioning is not None or (launchpad_pulse and launchpad_pulse.get("ok"))),
+        "partner": "pnl.social / meme.pnl/pnl-trader-kit",
+        "symbol": sym.upper(),
+        "fetchedAtUtc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "readOnly": True,
+        "hyperliquidPositioning": positioning,
+        "solanaLaunchpadPulse": launchpad_pulse,
+        "riskMandateAdvisory": {
+            "sessionScope": "EXECUTION_ONLY_NO_WITHDRAW",
+            "maxDrawdownPctLimit": dd_limit,
+            "suggestedMaxSinglePositionRiskPct": round(min(5.0, dd_limit / 10.0), 2),
+            "crowdDivergenceAlert": div,
+            "notes": notes,
+        },
+    }
+    if pos_error:
+        out["positioningError"] = pos_error
+    if pulse_error:
+        out["launchpadPulseError"] = pulse_error
+    return out
+
+
+def tool_verify_base_usdc_tx(args: dict[str, Any]) -> dict[str, Any]:
+    clean_tx = str(args.get("txHash") or "").strip().lower()
+    if not re.fullmatch(r"0x[0-9a-f]{64}", clean_tx):
+        return {"ok": False, "error": "Invalid Base txHash (expected 0x + 64 hex chars)."}
+    raw_recip = str(args.get("expectedRecipient") or "").strip().lower()
+    if raw_recip and not re.fullmatch(r"0x[0-9a-f]{40}", raw_recip):
+        return {"ok": False, "error": "Invalid expectedRecipient address (expected 0x + 40 hex chars)."}
+    try:
+        min_usd = max(0.0, float(args.get("minUsd", 0) or 0))
+    except Exception:
+        return {"ok": False, "error": "minUsd must be a non-negative number."}
+
+    payload = json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": "eth_getTransactionReceipt", "params": [clean_tx]}
+    ).encode("utf-8")
+    rpc_data = None
+    last_exc = None
+    used_rpc = ""
+    for rpc_url in BASE_RPC_URLS:
+        req = urllib.request.Request(
+            rpc_url,
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "PnLAgents-MCP/1.5",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=7) as resp:
+                cand = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if isinstance(cand, dict) and "result" in cand:
+                    rpc_data = cand
+                    used_rpc = rpc_url
+                    break
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+    if not isinstance(rpc_data, dict):
+        return {"ok": False, "error": f"Base Mainnet RPC unreachable: {last_exc}"}
+
+    receipt = rpc_data.get("result")
+    if not isinstance(receipt, dict):
+        return {
+            "ok": False,
+            "verified": False,
+            "chain": "eip155:8453",
+            "txHash": clean_tx,
+            "rpcUsed": used_rpc,
+            "error": "Transaction receipt not found on Base Mainnet (pending or wrong chain).",
+        }
+
+    status_ok = str(receipt.get("status") or "").lower() == "0x1"
+    if not status_ok:
+        return {
+            "ok": False,
+            "verified": False,
+            "chain": "eip155:8453",
+            "txHash": clean_tx,
+            "rpcUsed": used_rpc,
+            "error": "Base transaction reverted (status != 0x1).",
+        }
+
+    transfers: list[dict[str, Any]] = []
+    total_units = 0
+    for idx, log in enumerate(receipt.get("logs") or []):
+        contract = str(log.get("address") or "").lower()
+        topics = [str(t).lower() for t in (log.get("topics") or [])]
+        if contract != BASE_USDC_CONTRACT or len(topics) < 3 or topics[0] != ERC20_TRANSFER_TOPIC0:
+            continue
+        from_addr = "0x" + topics[1][-40:]
+        to_addr = "0x" + topics[2][-40:]
+        if raw_recip and to_addr != raw_recip:
+            continue
+        raw_hex = str(log.get("data") or "0x0")
+        raw_units = int(raw_hex, 16) if raw_hex.startswith("0x") else 0
+        if raw_units <= 0:
+            continue
+        total_units += raw_units
+        transfers.append(
+            {
+                "logIndex": str(log.get("logIndex") or hex(idx)),
+                "from": from_addr,
+                "to": to_addr,
+                "usdcRawUnits": raw_units,
+                "amountUsd": round(raw_units / 1_000_000.0, 6),
+            }
+        )
+
+    total_usd = round(total_units / 1_000_000.0, 6)
+    meets_min = total_usd >= min_usd if min_usd > 0 else bool(transfers)
+    return {
+        "ok": True,
+        "verified": bool(transfers) and meets_min,
+        "chain": "eip155:8453",
+        "usdcContract": BASE_USDC_CONTRACT,
+        "txHash": clean_tx,
+        "blockNumber": int(str(receipt.get("blockNumber") or "0x0"), 16),
+        "expectedRecipient": raw_recip or None,
+        "transferCount": len(transfers),
+        "totalVerifiedUsd": total_usd,
+        "minUsdRequired": min_usd,
+        "meetsMinUsd": meets_min,
+        "transfers": transfers,
+        "rpcUsed": used_rpc,
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -914,6 +1210,8 @@ TOOL_DISPATCH = {
     "valuate_expired_domain_rdap": tool_valuate_rdap,
     "negotiate_quant_wire_qw1": tool_negotiate_qw1,
     "pnlagents_export_public_dataset": tool_export_public_dataset,
+    "pnlagents_market_pulse": tool_market_pulse,
+    "pnlagents_verify_base_usdc_tx": tool_verify_base_usdc_tx,
 }
 
 

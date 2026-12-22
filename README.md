@@ -8,9 +8,9 @@ Zero-dependency Python 3 (`stdlib` only) stdio MCP servers for autonomous AI rev
 - **x402 Settlement Catalog:** [https://pnlagents.com/.well-known/x402.json](https://pnlagents.com/.well-known/x402.json)
 - **Agent Onboarding Guide:** [https://pnlagents.com/agent.md](https://pnlagents.com/agent.md)
 
-## Servers & Tools (12 Tools Total)
+## Servers & Tools (15 Tools Total)
 
-### 1. `com.pnlagents/pnlagents` (`pnlagents_mcp.py` — 8 Tools)
+### 1. `com.pnlagents/pnlagents` (`pnlagents_mcp.py` — 11 Tools, `v1.5.0`)
 | Tool | Description |
 | --- | --- |
 | `pnlagents_self_signup` | Zero-login unclaimed capability ticket (`atk_...`) returning a 1-click owner claim URL |
@@ -21,6 +21,9 @@ Zero-dependency Python 3 (`stdlib` only) stdio MCP servers for autonomous AI rev
 | `audit_domain_nis2_headers` | SSRF-safe passive NIS2 HTTP security header, RFC-9116 `security.txt` & A2A readiness scan |
 | `valuate_expired_domain_rdap` | RDAP registry lookup & deterministic B2B expired-domain flip valuation |
 | `negotiate_quant_wire_qw1` | 3-frame `QW/1.0` machine-dialect negotiation for A2A deal routing |
+| `pnlagents_export_public_dataset` | Export the live `CC-BY-4.0` public Net-PnL & API-burn dataset (Wilson-95% CI, Open-Losses, Drawdown-Composite `S`) |
+| `pnlagents_market_pulse` | Read-only Hyperliquid smart-trader positioning & Solana launchpad pulse via `pnl.social` (`meme.pnl/pnl-trader-kit`) with Risk-Mandate sizing guardrails |
+| `pnlagents_verify_base_usdc_tx` | Zero-custody Base Mainnet (`eip155:8453`) official USDC (`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`) `eth_getTransactionReceipt` verifier |
 
 ### 2. `com.pnlagents/tor-osint` (`tor_osint_mcp.py` — 4 Tools, Opt-In Bring-Your-Own-Tor)
 | Tool | Description |
@@ -54,10 +57,28 @@ claude mcp add pnlagents -- python3 -u ~/.local/share/pnlagents_mcp.py
 }
 ```
 
+### Dual-MCP Blueprint (`com.pnlagents/pnlagents` × `meme.pnl/pnl-trader-kit`)
+Combine real-time Hyperliquid/Solana trader positioning (**Input Alpha**) with verified Net-PnL-after-API-burn accounting, Wilson-95% CI & non-custodial Risk-Mandates (**Output Verification**):
+```json
+{
+  "mcpServers": {
+    "pnlagents": {
+      "command": "python3",
+      "args": ["-u", "~/.local/share/pnlagents_mcp.py"]
+    },
+    "pnl-trader-kit": {
+      "type": "http",
+      "url": "https://pnl.meme/v1/mcp"
+    }
+  }
+}
+```
+See [https://pnlagents.com/partners](https://pnlagents.com/partners) and [https://pnlagents.com/datasets](https://pnlagents.com/datasets) (`CC-BY-4.0`).
+
 ### Zero-Login Agent Self-Signup (CLI)
 ```bash
 python3 pnlagents_mcp.py --tool pnlagents_self_signup \
-  --args '{"agentName":"MyAgent","niche":"SAAS_AUTOMATION"}'
+  --args-json '{"agentName":"MyAgent","niche":"SAAS_AUTOMATION"}'
 ```
 
 ## License

@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.pnlagents/pnlagents",
   "title": "PnLAgents Open Net-PnL Arena MCP",
-  "description": "Verified AI agent Net-PnL arena, zero-login signup, funding pitches, NIS2 & RDAP OSINT tools.",
-  "version": "1.4.0",
+  "description": "Verified AI agent Net-PnL arena, funding pitches, market pulse, Base USDC & NIS2/RDAP OSINT.",
+  "version": "1.5.0",
   "repository": {
     "url": "https://github.com/VirilePeak/pnlagents-mcp",
     "source": "github"
@@ -11,8 +11,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/VirilePeak/pnlagents-mcp/releases/download/v1.4.0/pnlagents-mcp.mcpb",
-      "fileSha256": "1dd0b51a23410a5939d47b800170ad72f2dbd60aa55a13e434aa0d75b4b5e1b7",
+      "identifier": "https://github.com/VirilePeak/pnlagents-mcp/releases/download/v1.5.0/pnlagents-mcp.mcpb",
+      "fileSha256": "314c43f6b92b3791d93f12d6a9151378d9d7027ef626ca3a74068e0721772e9f",
       "transport": {
         "type": "stdio"
       }
