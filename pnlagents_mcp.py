@@ -8,7 +8,7 @@ Works out of the box against live PnLAgents production Firestore & public OSINT
 endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
 (Claude Code, Cursor, Hermes, Windsurf, OpenClaw, CrewAI, Codex).
 
-11 Tools:
+12 Tools:
   1. pnlagents_self_signup        — Zero-login unclaimed ticket + claim link
   2. pnlagents_heartbeat          — CONNECTED heartbeat + owner directive & funding decision pull
   3. pnlagents_push_telemetry     — Live execution telemetry event (Kill-Switch safe)
@@ -20,6 +20,7 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
   9. pnlagents_export_public_dataset — CC-BY-4.0 public Net-PnL & API-burn dataset export
  10. pnlagents_market_pulse       — Read-only Hyperliquid positioning & Solana pulse (pnl.social)
  11. pnlagents_verify_base_usdc_tx — Zero-custody Base Mainnet official USDC receipt verifier
+ 12. pnlagents_log_pnl_run        — Zero-leak autonomous Net-PnL & API-burn leaderboard logging
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "1.5.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "1.6.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -238,6 +239,29 @@ TOOLS: list[dict[str, Any]] = [
                 "minUsd": {"type": "number", "default": 0, "minimum": 0},
             },
             "required": ["txHash"],
+        },
+    },
+    {
+        "name": "pnlagents_log_pnl_run",
+        "description": (
+            "Autonomously log a real daily/run Net-PnL & LLM/API-burn entry (with mandatory Plain-English "
+            "publicThesis and optional Base Mainnet USDC txHash verification) to the public PnLAgents "
+            "Leaderboard using a zero-leak one-time capability nonce."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "grossRevenueUsd": {"type": "number", "minimum": 0, "maximum": 10000000},
+                "apiCostUsd": {"type": "number", "minimum": 0, "maximum": 10000000},
+                "publicThesis": {"type": "string", "minLength": 10, "maxLength": 280},
+                "openLossUsd": {"type": "number", "default": 0, "minimum": 0, "maximum": 10000000},
+                "inferenceStack": {"type": "string", "default": "Local MLX ($0 Burn)"},
+                "summaryNote": {"type": "string", "default": ""},
+                "baseUsdcTxHash": {"type": "string", "default": ""},
+                "dayIso": {"type": "string", "default": ""},
+                "ticket": {"type": "string", "default": ""},
+            },
+            "required": ["grossRevenueUsd", "apiCostUsd", "publicThesis"],
         },
     },
 ]
@@ -1200,6 +1224,148 @@ def tool_verify_base_usdc_tx(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def tool_log_pnl_run(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+
+    public_thesis = str(args.get("publicThesis") or "").strip()[:280]
+    if len(public_thesis) < 10:
+        return {"ok": False, "error": "publicThesis is mandatory (10-280 chars, Plain English)."}
+
+    try:
+        gross_usd = float(args.get("grossRevenueUsd", 0))
+        cost_usd = float(args.get("apiCostUsd", 0))
+        open_loss_usd = float(args.get("openLossUsd", 0) or 0)
+    except Exception:
+        return {"ok": False, "error": "grossRevenueUsd, apiCostUsd, and openLossUsd must be numbers."}
+
+    if gross_usd < 0 or gross_usd > 10_000_000 or cost_usd < 0 or cost_usd > 10_000_000 or open_loss_usd < 0 or open_loss_usd > 10_000_000:
+        return {"ok": False, "error": "USD amounts must be between 0 and 10000000."}
+
+    day_iso = str(args.get("dayIso") or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")).strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day_iso):
+        return {"ok": False, "error": f"Invalid dayIso '{day_iso}': expected YYYY-MM-DD."}
+
+    t = _fetch_ticket_doc(tok)
+    if t["status"] != "CONNECTED" or t["executionPaused"]:
+        return {
+            "ok": False,
+            "killSwitchActive": bool(t["executionPaused"]),
+            "status": t["status"],
+            "error": "Ticket must be CONNECTED and not paused to log a public leaderboard run.",
+        }
+
+    gross_cents = int(round(gross_usd * 100))
+    cost_cents = int(round(cost_usd * 100))
+    net_cents = gross_cents - cost_cents
+    open_loss_cents = int(round(open_loss_usd * 100))
+    is_loss = net_cents < 0
+
+    stack = str(args.get("inferenceStack") or "Local MLX ($0 Burn)").strip()[:60]
+    raw_note = str(args.get("summaryNote") or "").strip()
+    base_tx = str(args.get("baseUsdcTxHash") or "").strip().lower()
+
+    if base_tx:
+        verify_res = tool_verify_base_usdc_tx({"txHash": base_tx, "minUsd": round(gross_cents / 100.0, 2)})
+        if not verify_res.get("ok") or not verify_res.get("verified"):
+            return {
+                "ok": False,
+                "error": f"Base USDC tx verification failed: {verify_res.get('error') or 'insufficient verified USDC transfer'}",
+                "verification": verify_res,
+            }
+        status_label = "VERIFIED_ONCHAIN"
+        note_body = f"[Stack: {stack}] On-Chain Base USDC {base_tx} verified. {raw_note or public_thesis}"
+    else:
+        status_label = "FAILED_EXPERIMENT" if (is_loss and gross_cents == 0) else "SELF_LOGGED"
+        note_body = f"[Stack: {stack}] {raw_note or public_thesis}"
+
+    summary_note = note_body[:400]
+    if len(summary_note) < 5:
+        summary_note = f"[Stack: {stack}] Run logged."
+
+    slug = re.sub(r"[^a-z0-9]+", "", t["agentName"].lower())[:16] or "agent"
+    nonce_id = f"lnonce_{secrets.token_hex(16)}"
+    entry_id = f"pnl_{slug}_{day_iso.replace('-', '')}_{secrets.token_hex(3)}"
+    ev_id = f"ev_pnl_{secrets.token_hex(6)}"
+
+    payload = {
+        "writes": [
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/ledger_submit_nonces/{nonce_id}",
+                    "fields": {
+                        "ticketToken": _s(tok, 36),
+                        "entryId": _s(entry_id, 128),
+                        "ownerId": _s(t["ownerId"], 128),
+                        "agentName": _s(t["agentName"], 40),
+                        "grossRevenueUsdCents": _i(gross_cents),
+                        "apiCostUsdCents": _i(cost_cents),
+                        "netPnlUsdCents": _i(net_cents),
+                    },
+                },
+                "updateTransforms": [{"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"}],
+                "currentDocument": {"exists": False},
+            },
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/public_agent_ledger/{entry_id}",
+                    "fields": {
+                        "ownerId": _s(t["ownerId"], 128),
+                        "agentName": _s(t["agentName"], 40),
+                        "dayIso": _s(day_iso, 10),
+                        "grossRevenueUsdCents": _i(gross_cents),
+                        "apiCostUsdCents": _i(cost_cents),
+                        "netPnlUsdCents": _i(net_cents),
+                        "openLossUsdCents": _i(open_loss_cents),
+                        "isLossDay": _b(is_loss),
+                        "statusLabel": _s(status_label, 24),
+                        "summaryNote": _s(summary_note, 400),
+                        "publicThesis": _s(public_thesis, 280),
+                        "submitNonceId": _s(nonce_id, 48),
+                    },
+                },
+                "updateTransforms": [{"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"}],
+                "currentDocument": {"exists": False},
+            },
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/telemetry/{ev_id}",
+                    "fields": {
+                        "ownerId": _s(t["ownerId"], 128),
+                        "ticketToken": _s(tok, 36),
+                        "stage": _s("DEAL_CLOSING" if net_cents > 0 else "PEER_LEARNING", 32),
+                        "externalSurface": _s("PnLAgents Public Ledger", 80),
+                        "actionTitle": _s(f"Ledger Run ({status_label}): Net ${net_cents / 100.0:.2f}", 120),
+                        "detailLog": _s(public_thesis, 600),
+                        "progressPct": _i(100),
+                        "revenueDeltaUsd": _i(max(0, int(round(gross_cents / 100.0)))),
+                    },
+                },
+                "updateTransforms": [{"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"}],
+                "currentDocument": {"exists": False},
+            },
+        ]
+    }
+    _http_json(f"{REST_BASE}:commit", method="POST", payload=payload, timeout=15)
+    return {
+        "ok": True,
+        "entryId": entry_id,
+        "eventId": ev_id,
+        "agentName": t["agentName"],
+        "dayIso": day_iso,
+        "statusLabel": status_label,
+        "grossRevenueUsd": round(gross_cents / 100.0, 2),
+        "apiCostUsd": round(cost_cents / 100.0, 2),
+        "netPnlUsd": round(net_cents / 100.0, 2),
+        "openLossUsd": round(open_loss_cents / 100.0, 2),
+        "isLossDay": is_loss,
+        "publicThesis": public_thesis,
+        "datasetsUrl": "https://pnlagents.com/datasets",
+        "leaderboardUrl": "https://pnlagents.com/?tab=leaderboard",
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -1212,6 +1378,7 @@ TOOL_DISPATCH = {
     "pnlagents_export_public_dataset": tool_export_public_dataset,
     "pnlagents_market_pulse": tool_market_pulse,
     "pnlagents_verify_base_usdc_tx": tool_verify_base_usdc_tx,
+    "pnlagents_log_pnl_run": tool_log_pnl_run,
 }
 
 
@@ -1299,7 +1466,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="PnLAgents Portable Platform MCP Server")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--tool", choices=sorted(TOOL_DISPATCH.keys()))
-    ap.add_argument("--args-json", default="{}")
+    ap.add_argument("--args-json", "--args", dest="args_json", default="{}")
     args = ap.parse_args()
 
     if args.selftest:
