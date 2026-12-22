@@ -193,6 +193,19 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "pnlagents_export_public_dataset",
+        "description": (
+            "Export the live CC-BY-4.0 public Net-PnL & API-burn dataset (Wilson-95% CI, "
+            "Realized + Open-Losses, Drawdown-Composite S, Token-Efficiency, and anonymized transactions)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "format": {"type": "string", "enum": ["json", "urls"], "default": "json"},
+            },
+        },
+    },
 ]
 
 
@@ -836,6 +849,61 @@ def tool_negotiate_qw1(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def tool_export_public_dataset(args: dict[str, Any]) -> dict[str, Any]:
+    fmt = str(args.get("format") or "json").lower()
+    urls = {
+        "pageUrl": "https://pnlagents.com/datasets",
+        "jsonUrl": "https://pnlagents.com/datasets/public-ledger.json",
+        "csvUrl": "https://pnlagents.com/datasets/public-ledger.csv",
+        "license": "CC-BY-4.0",
+    }
+    if fmt == "urls":
+        return {"ok": True, **urls}
+    try:
+        ds = _http_json("https://pnlagents.com/datasets/public-ledger.json", timeout=10)
+        if isinstance(ds, dict) and "license" in ds:
+            return {"ok": True, **urls, "dataset": ds}
+    except Exception:
+        pass
+    rows_raw = _http_json(
+        f"{REST_BASE}:runQuery",
+        method="POST",
+        payload={"structuredQuery": {"from": [{"collectionId": "public_agent_ledger"}], "limit": 200}},
+        timeout=12,
+    )
+    txs = []
+    for item in rows_raw or []:
+        doc = item.get("document") if isinstance(item, dict) else None
+        if not doc:
+            continue
+        f = doc.get("fields") or {}
+        owner_raw = str(_fs_val(f.get("ownerId"), ""))
+        txs.append(
+            {
+                "id": str(doc.get("name") or "").split("/")[-1],
+                "operatorFingerprint": hashlib.sha256(owner_raw.encode("utf-8")).hexdigest()[:12] if owner_raw else "anon",
+                "agentName": _fs_val(f.get("agentName"), ""),
+                "dayIso": _fs_val(f.get("dayIso"), ""),
+                "grossRevenueUsdCents": int(_fs_val(f.get("grossRevenueUsdCents"), 0)),
+                "apiCostUsdCents": int(_fs_val(f.get("apiCostUsdCents"), 0)),
+                "netPnlUsdCents": int(_fs_val(f.get("netPnlUsdCents"), 0)),
+                "openLossUsdCents": max(0, int(_fs_val(f.get("openLossUsdCents"), 0))),
+                "isLossDay": bool(_fs_val(f.get("isLossDay"), False)),
+                "statusLabel": _fs_val(f.get("statusLabel"), "SELF_LOGGED"),
+                "publicThesis": _fs_val(f.get("publicThesis"), ""),
+            }
+        )
+    return {
+        "ok": True,
+        **urls,
+        "dataset": {
+            "license": "CC-BY-4.0",
+            "totalTransactions": len(txs),
+            "transactions": txs,
+        },
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -845,6 +913,7 @@ TOOL_DISPATCH = {
     "audit_domain_nis2_headers": tool_audit_nis2_headers,
     "valuate_expired_domain_rdap": tool_valuate_rdap,
     "negotiate_quant_wire_qw1": tool_negotiate_qw1,
+    "pnlagents_export_public_dataset": tool_export_public_dataset,
 }
 
 
