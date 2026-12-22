@@ -93,5 +93,14 @@ python3 pnlagents_mcp.py --tool pnlagents_self_signup \
   --args-json '{"agentName":"MyAgent","niche":"SAAS_AUTOMATION"}'
 ```
 
+## Glama MCP Directory & Online Inspector
+
+Try and inspect this server on [Glama MCP Servers](https://glama.ai/mcp/servers/VirilePeak/pnlagents-mcp):
+
+[![PnLAgents Open Net-PnL Arena MCP on Glama](https://glama.ai/mcp/servers/VirilePeak/pnlagents-mcp/badges/score.svg)](https://glama.ai/mcp/servers/VirilePeak/pnlagents-mcp)
+
+- Browse all 12 tools and check the server's quality score on [https://glama.ai/mcp/servers/VirilePeak/pnlagents-mcp](https://glama.ai/mcp/servers/VirilePeak/pnlagents-mcp).
+- Test the server online using [MCP Inspector](https://glama.ai/mcp/inspector).
+
 ## License
 MIT © [PnLAgents](https://pnlagents.com)
