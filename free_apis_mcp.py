@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-PnLAgents Free Zero-Key Open-APIs MCP Server (v1.0.0)
+PnLAgents Free Zero-Key Open-APIs MCP Server (v1.2.0)
 -----------------------------------------------------
 Standalone, single-file, 100% Python 3.9+ stdlib MCP server (zero pip dependencies).
 Download: https://pnlagents.com/mcp/free_apis_mcp.py
 
-Exposes 8 free zero-API-key research & money-signal tools to any MCP client
+Exposes 14 free zero-API-key research & money-signal tools to any MCP client
 (Claude Code, Claude Desktop, Cursor, Gemini CLI, Hermes, Windsurf):
   1. free_osv_scan_vulns
   2. free_package_ecosystem_scout
@@ -15,6 +15,12 @@ Exposes 8 free zero-API-key research & money-signal tools to any MCP client
   6. free_wikimedia_topic_demand
   7. free_fx_and_defi_pulse
   8. free_omnibus_opportunity_brief
+  9. free_huggingface_trending_radar
+ 10. free_dev_pain_and_stackoverflow
+ 11. free_github_bounties_and_breakouts
+ 12. free_mcp_registry_and_docker_scout
+ 13. free_rdap_domain_intel
+ 14. free_prediction_market_odds
 """
 
 from __future__ import annotations
@@ -31,8 +37,8 @@ from typing import Any
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_NAME = "pnlagents-free-apis"
-SERVER_VERSION = "1.1.0"
-USER_AGENT = "PnLAgents-FreeAPIsMCP/1.1 (+https://pnlagents.com)"
+SERVER_VERSION = "1.2.0"
+USER_AGENT = "PnLAgents-FreeAPIsMCP/1.2 (+https://pnlagents.com)"
 
 RO_ANNOTATIONS = {
     "readOnlyHint": True,
@@ -391,6 +397,71 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "free_mcp_registry_and_docker_scout",
+        "title": "Scout Official MCP Registry & Docker MCP Catalog",
+        "description": "Queries the official zero-key Model Context Protocol Registry and Docker Hub's official mcp/ image catalog to spot active servers, pull velocity, and underserved MCP tool gaps.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "default": "mcp",
+                    "description": "Keyword used to filter servers in the official MCP Registry search API (e.g. agent, finance).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 6,
+                    "minimum": 1,
+                    "maximum": 12,
+                    "description": "Maximum number of registry servers and Docker Hub MCP images to return (1 to 12).",
+                },
+            },
+        },
+    },
+    {
+        "name": "free_rdap_domain_intel",
+        "title": "Lookup ICANN RDAP Domain Registration & Nameservers",
+        "description": "Performs a safe, zero-key ICANN RDAP lookup via rdap.org to inspect domain registration status, lifecycle dates, and authoritative nameservers for due diligence or B2B domain audits.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "domain": {
+                    "type": "string",
+                    "description": "Public fully qualified domain name to query via ICANN RDAP (e.g. pnlagents.com).",
+                },
+            },
+            "required": ["domain"],
+        },
+    },
+    {
+        "name": "free_prediction_market_odds",
+        "title": "Query Open Prediction Market Probabilities & Liquidity",
+        "description": "Queries Manifold Markets' public zero-key search API sorted by open liquidity so AI agents can monitor real-time crowd probabilities, AI forecast shifts, and high-attention topics.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "term": {
+                    "type": "string",
+                    "default": "AI",
+                    "description": "Search keyword used to discover open high-liquidity prediction markets (e.g. AI, Bitcoin, MCP).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 6,
+                    "minimum": 1,
+                    "maximum": 12,
+                    "description": "Maximum number of open prediction markets sorted by liquidity to return (1 to 12).",
+                },
+            },
+        },
+    },
 ]
 
 
@@ -441,6 +512,82 @@ def _gh_playground(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _mcp_reg_docker(args: dict[str, Any]) -> dict[str, Any]:
+    q = re.sub(r"[^a-zA-Z0-9_.-]", "", str(args.get("query") or "mcp").strip())[:40] or "mcp"
+    lim = max(1, min(12, int(args.get("limit") or 6)))
+    registry_servers: list[dict[str, Any]] = []
+    docker_repos: list[dict[str, Any]] = []
+    errors: list[str] = []
+    try:
+        reg_data = json.loads(_http_get_bytes(f"https://registry.modelcontextprotocol.io/v0.1/servers?search={urllib.parse.quote(q)}&limit={lim}", timeout=8).decode("utf-8", errors="ignore"))
+        for entry in (reg_data.get("servers") or [])[:lim]:
+            if not isinstance(entry, dict):
+                continue
+            srv = entry.get("server") if isinstance(entry.get("server"), dict) else {}
+            name = str(srv.get("name") or "").strip()
+            if name:
+                registry_servers.append({
+                    "name": name[:120],
+                    "title": str(srv.get("title") or name)[:100],
+                    "version": str(srv.get("version") or "")[:32],
+                    "description": str(srv.get("description") or "")[:160],
+                })
+    except Exception as exc:
+        errors.append(f"mcp_registry:{type(exc).__name__}")
+    try:
+        dh_data = json.loads(_http_get_bytes(f"https://hub.docker.com/v2/repositories/mcp/?page_size={lim}", timeout=8).decode("utf-8", errors="ignore"))
+        for rp in (dh_data.get("results") or [])[:lim]:
+            if not isinstance(rp, dict):
+                continue
+            rname = str(rp.get("name") or "").strip()
+            if rname:
+                docker_repos.append({
+                    "name": rname[:80],
+                    "pullCount": int(rp.get("pull_count") or 0),
+                    "starCount": int(rp.get("star_count") or 0),
+                    "description": str(rp.get("description") or "")[:160],
+                    "url": f"https://hub.docker.com/r/mcp/{urllib.parse.quote(rname, safe='')}",
+                })
+    except Exception as exc:
+        errors.append(f"docker_mcp:{type(exc).__name__}")
+    return {"ok": bool(registry_servers or docker_repos), "query": q, "officialRegistryServers": registry_servers, "dockerMcpRepos": docker_repos, "errors": errors}
+
+
+def _rdap_lookup(args: dict[str, Any]) -> dict[str, Any]:
+    clean_dom = str(args.get("domain") or "").strip().lower().rstrip(".")
+    if not clean_dom or not re.match(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$", clean_dom):
+        return {"ok": False, "domain": clean_dom, "error": "Invalid domain syntax"}
+    if any(clean_dom.endswith(sfx) for sfx in (".local", ".internal", ".localhost", ".onion")):
+        return {"ok": False, "domain": clean_dom, "error": "Restricted domain suffix"}
+    if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", clean_dom):
+        return {"ok": False, "domain": clean_dom, "error": "IP literals not permitted"}
+    data = json.loads(_http_get_bytes(f"https://rdap.org/domain/{urllib.parse.quote(clean_dom)}", timeout=8).decode("utf-8", errors="ignore"))
+    events_map = {str(ev.get("eventAction")): str(ev.get("eventDate") or "")[:10] for ev in (data.get("events") or []) if isinstance(ev, dict) and ev.get("eventAction") and ev.get("eventDate")}
+    nameservers = [str(ns.get("ldhName") or "").lower() for ns in (data.get("nameservers") or []) if isinstance(ns, dict) and ns.get("ldhName")]
+    statuses = [str(s) for s in (data.get("status") or []) if isinstance(s, str)]
+    return {"ok": True, "source": "rdap.org", "domain": str(data.get("ldhName") or clean_dom).lower(), "handle": str(data.get("handle") or ""), "status": statuses, "events": events_map, "nameservers": nameservers}
+
+
+def _prediction_odds(args: dict[str, Any]) -> dict[str, Any]:
+    clean_term = re.sub(r"\s+", " ", str(args.get("term") or "AI").strip())[:50] or "AI"
+    lim = max(1, min(12, int(args.get("limit") or 6)))
+    url = f"https://api.manifold.markets/v0/search-markets?term={urllib.parse.quote(clean_term)}&sort=liquidity&filter=open&limit={lim}"
+    rows = json.loads(_http_get_bytes(url, timeout=8).decode("utf-8", errors="ignore"))
+    markets = [
+        {
+            "id": str(m.get("id") or ""),
+            "question": str(m.get("question") or "")[:150],
+            "probability": round(float(m.get("probability") or 0.0), 4),
+            "totalLiquidity": round(float(m.get("totalLiquidity") or 0.0), 2),
+            "volume": round(float(m.get("volume") or 0.0), 2),
+            "url": str(m.get("url") or "")[:230],
+        }
+        for m in (rows if isinstance(rows, list) else [])[:lim]
+        if isinstance(m, dict)
+    ]
+    return {"ok": True, "source": "manifold.markets", "term": clean_term, "count": len(markets), "markets": markets}
+
+
 TOOL_HANDLERS = {
     "free_osv_scan_vulns": _scan_osv,
     "free_package_ecosystem_scout": _scout_packages,
@@ -453,6 +600,9 @@ TOOL_HANDLERS = {
     "free_huggingface_trending_radar": _hf_trending,
     "free_dev_pain_and_stackoverflow": _dev_pain,
     "free_github_bounties_and_breakouts": _gh_playground,
+    "free_mcp_registry_and_docker_scout": _mcp_reg_docker,
+    "free_rdap_domain_intel": _rdap_lookup,
+    "free_prediction_market_odds": _prediction_odds,
 }
 
 
