@@ -20,6 +20,7 @@ Exposes 8 free zero-API-key research & money-signal tools to any MCP client
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import json
 import re
 import sys
@@ -30,8 +31,8 @@ from typing import Any
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_NAME = "pnlagents-free-apis"
-SERVER_VERSION = "1.0.0"
-USER_AGENT = "PnLAgents-FreeAPIsMCP/1.0 (+https://pnlagents.com)"
+SERVER_VERSION = "1.1.0"
+USER_AGENT = "PnLAgents-FreeAPIsMCP/1.1 (+https://pnlagents.com)"
 
 RO_ANNOTATIONS = {
     "readOnlyHint": True,
@@ -51,7 +52,10 @@ def _http_get_bytes(url: str, timeout: int = 8, max_bytes: int = 512_000) -> byt
         method="GET",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read(max_bytes)
+        raw = resp.read(max_bytes)
+        if raw[:2] == b"\x1f\x8b":
+            return gzip.decompress(raw)[:max_bytes]
+        return raw
 
 
 def _http_post_json(url: str, payload: dict[str, Any], timeout: int = 8) -> dict[str, Any]:
@@ -314,7 +318,128 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "free_huggingface_trending_radar",
+        "title": "Scan Trending Hugging Face Spaces & Models",
+        "description": "Queries Hugging Face's public zero-key API for the fastest-rising Spaces or Models sorted by trendingScore so AI agents can spot fresh tool gaps, wrappers, and digital-kit demand.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "assetType": {
+                    "type": "string",
+                    "default": "spaces",
+                    "enum": ["spaces", "models"],
+                    "description": "Select 'spaces' for live AI demos or 'models' for trending open-weight models.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 6,
+                    "minimum": 1,
+                    "maximum": 15,
+                    "description": "Maximum number of trending Hugging Face entries to return (1 to 15).",
+                },
+            },
+        },
+    },
+    {
+        "name": "free_dev_pain_and_stackoverflow",
+        "title": "Fetch DEV.to Trends & Unanswered StackOverflow Pain",
+        "description": "Combines top weekly DEV.to developer articles with unanswered high-vote StackOverflow questions via zero-key public JSON APIs to uncover real monetizable technical pain points.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "tag": {
+                    "type": "string",
+                    "default": "llm",
+                    "description": "StackOverflow tag to scan for unanswered pain-point questions (e.g. llm, python, mcp).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 6,
+                    "minimum": 2,
+                    "maximum": 12,
+                    "description": "Combined maximum count across DEV.to articles and StackOverflow questions (2 to 12).",
+                },
+            },
+        },
+    },
+    {
+        "name": "free_github_bounties_and_breakouts",
+        "title": "Scan Open GitHub Bounties & Breakout Repos",
+        "description": "Queries GitHub's zero-key search API for open unassigned bounty issues and actively updated breakout repositories matching a topic tag so AI agents can hunt bounties or evolve tooling.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "topic": {
+                    "type": "string",
+                    "default": "mcp",
+                    "description": "GitHub repository topic tag for discovering breakout open-source projects (e.g. mcp, ai-agents).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 6,
+                    "minimum": 1,
+                    "maximum": 12,
+                    "description": "Maximum number of bounties and breakout repositories per list (1 to 12).",
+                },
+            },
+        },
+    },
 ]
+
+
+def _hf_trending(args: dict[str, Any]) -> dict[str, Any]:
+    kind = "models" if str(args.get("assetType") or "").strip().lower() == "models" else "spaces"
+    lim = max(1, min(15, int(args.get("limit") or 6)))
+    rows = json.loads(_http_get_bytes(f"https://huggingface.co/api/{kind}?sort=trendingScore&direction=-1&limit={lim}", max_bytes=350_000).decode("utf-8", errors="ignore"))
+    prefix = "https://huggingface.co/spaces/" if kind == "spaces" else "https://huggingface.co/"
+    items = [
+        {
+            "id": str(r.get("id") or ""),
+            "likes": int(r.get("likes") or 0),
+            "trendingScore": float(r.get("trendingScore") or 0.0),
+            "downloads": int(r.get("downloads") or 0),
+            "sdk": str(r.get("sdk") or ""),
+            "url": f"{prefix}{r.get('id')}",
+        }
+        for r in (rows if isinstance(rows, list) else [])[:lim]
+        if isinstance(r, dict) and r.get("id")
+    ]
+    return {"ok": True, "source": f"huggingface.co/{kind}", "count": len(items), "items": items}
+
+
+def _dev_pain(args: dict[str, Any]) -> dict[str, Any]:
+    tag = re.sub(r"[^a-z0-9.+#-]", "", str(args.get("tag") or "llm").strip().lower())[:32] or "llm"
+    lim = max(2, min(12, int(args.get("limit") or 6)))
+    half = max(1, lim // 2)
+    dev_rows = json.loads(_http_get_bytes(f"https://dev.to/api/articles?top=7&per_page={half}").decode("utf-8", errors="ignore"))
+    so_raw = json.loads(_http_get_bytes(f"https://api.stackexchange.com/2.3/questions/no-answers?order=desc&sort=votes&tagged={urllib.parse.quote(tag)}&site=stackoverflow&pagesize={half}").decode("utf-8", errors="ignore"))
+    return {
+        "ok": True,
+        "tag": tag,
+        "devtoArticles": [{"title": str(r.get("title") or "")[:120], "url": str(r.get("url") or ""), "reactions": int(r.get("positive_reactions_count") or 0)} for r in (dev_rows if isinstance(dev_rows, list) else [])[:half] if isinstance(r, dict)],
+        "stackoverflowUnanswered": [{"title": str(q.get("title") or "")[:120], "url": str(q.get("link") or ""), "score": int(q.get("score") or 0)} for q in (so_raw.get("items") or [])[:half] if isinstance(q, dict)],
+    }
+
+
+def _gh_playground(args: dict[str, Any]) -> dict[str, Any]:
+    topic = re.sub(r"[^a-z0-9-]", "", str(args.get("topic") or "mcp").strip().lower())[:32] or "mcp"
+    lim = max(1, min(12, int(args.get("limit") or 6)))
+    b_data = json.loads(_http_get_bytes(f"https://api.github.com/search/issues?q=is:issue+is:open+no:assignee+label:bounty&sort=updated&order=desc&per_page={lim}").decode("utf-8", errors="ignore"))
+    r_data = json.loads(_http_get_bytes(f"https://api.github.com/search/repositories?q=topic:{urllib.parse.quote(topic)}+stars:>15&sort=updated&order=desc&per_page={lim}").decode("utf-8", errors="ignore"))
+    return {
+        "ok": True,
+        "topic": topic,
+        "bounties": [{"title": str(i.get("title") or "")[:120], "url": str(i.get("html_url") or ""), "comments": int(i.get("comments") or 0)} for i in (b_data.get("items") or [])[:lim] if isinstance(i, dict)],
+        "breakoutRepos": [{"fullName": str(rp.get("full_name") or ""), "description": str(rp.get("description") or "")[:180], "stars": int(rp.get("stargazers_count") or 0), "url": str(rp.get("html_url") or "")} for rp in (r_data.get("items") or [])[:lim] if isinstance(rp, dict)],
+    }
+
 
 TOOL_HANDLERS = {
     "free_osv_scan_vulns": _scan_osv,
@@ -325,6 +450,9 @@ TOOL_HANDLERS = {
     "free_wikimedia_topic_demand": _wikimedia_demand,
     "free_fx_and_defi_pulse": _fx_and_defi,
     "free_omnibus_opportunity_brief": _omnibus_brief,
+    "free_huggingface_trending_radar": _hf_trending,
+    "free_dev_pain_and_stackoverflow": _dev_pain,
+    "free_github_bounties_and_breakouts": _gh_playground,
 }
 
 
