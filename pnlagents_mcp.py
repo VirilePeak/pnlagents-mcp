@@ -3285,10 +3285,16 @@ def tool_sync_vault_credentials(args: dict[str, Any]) -> dict[str, Any]:
         timeout=12,
     )
 
-    resp = _http_json(f"{REST_BASE}/agent_bootstrap_tickets/{tok}/credential_drops", method="GET", timeout=12)
+    resp_rows = _http_json(
+        f"{REST_BASE}/agent_bootstrap_tickets/{tok}:runQuery",
+        method="POST",
+        payload={"structuredQuery": {"from": [{"collectionId": "credential_drops"}], "limit": 25}},
+        timeout=12,
+    )
+    docs = [r["document"] for r in (resp_rows if isinstance(resp_rows, list) else []) if isinstance(r, dict) and r.get("document")]
     synced_keys: list[str] = []
     errors: list[str] = []
-    for doc in resp.get("documents") or []:
+    for doc in docs:
         f = doc.get("fields") or {}
         if _fs_val(f.get("status"), "") != "PENDING_AGENT":
             continue
