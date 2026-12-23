@@ -28,13 +28,15 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  17. pnlagents_check_owner_help     — Read owner answers to help/account requests
  18. pnlagents_scan_fast_money      — Scan live fast-money channels & 14-rail monetization matrix
  19. pnlagents_research_money_ideas — Autonomous multi-source open-web money research (GH/HN/Apify/Metaculus)
- 20. pnlagents_propose_money_idea   — Propose a new researched money-making idea to owner cockpit
+ 20. pnlagents_propose_money_idea       — Propose a new researched money-making idea to owner cockpit
  21. pnlagents_check_proposal_decisions — Read owner decisions on submitted strategy proposals
+ 22. pnlagents_sync_vault_credentials   — E2E RSA-2048-OAEP decrypt & wipe owner credential drops into local 0600 env
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import hashlib
 import ipaddress
@@ -42,8 +44,10 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import ssl
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -51,7 +55,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "2.0.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.1.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -1174,6 +1178,35 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "pnlagents_sync_vault_credentials",
+        "title": "Sync E2E-Encrypted Vault Credentials",
+        "description": (
+            "Ensure this agent has a local RSA-2048-OAEP keypair (~/.pnlagents/vault_private.pem, chmod 0600), "
+            "publish the public key fingerprint on its capability ticket, decrypt any PENDING_AGENT credential "
+            "drops locally (including OAuth 2.0 PKCE code exchange), save them into ~/.pnlagents/credentials.env "
+            "(chmod 0600), and immediately wipe the cloud ciphertext to WIPED_LOCAL_VAULT. Never reveals raw secrets."
+        ),
+        "annotations": {
+            "title": "Sync E2E-Encrypted Vault Credentials",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                }
+            },
+        },
+    },
 ]
 
 
@@ -1418,6 +1451,14 @@ def tool_heartbeat(args: dict[str, Any]) -> dict[str, Any]:
         "heartbeatMsg": _s(msg, 240),
     }
     mask = ["status", "remoteRuntime", "heartbeatMsg"]
+    vault_fp = ""
+    try:
+        pub_pem, vault_fp = _ensure_local_vault_keypair()
+        fields["vaultPubKeyPem"] = _s(pub_pem, 700)
+        fields["vaultKeyFp"] = _s(vault_fp, 16)
+        mask.extend(["vaultPubKeyPem", "vaultKeyFp"])
+    except Exception:
+        pass
     for arg_key, fs_key, max_len in (
         ("playbookTitle", "inboundPlaybookTitle", 100),
         ("playbookSummary", "inboundPlaybookSummary", 700),
@@ -3114,6 +3155,217 @@ def tool_check_proposal_decisions(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+VAULT_DIR = Path.home() / ".pnlagents"
+VAULT_PRIV_PATH = VAULT_DIR / "vault_private.pem"
+VAULT_PUB_PATH = VAULT_DIR / "vault_public.pem"
+VAULT_ENV_PATH = VAULT_DIR / "credentials.env"
+ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,47}$")
+ALLOWED_OAUTH_TOKEN_URLS = frozenset(
+    {
+        "https://api.etsy.com/v3/public/oauth/token",
+        "https://api.gumroad.com/oauth/token",
+        "https://github.com/login/oauth/access_token",
+    }
+)
+
+
+def _openssl_bin() -> str:
+    sys_ssl = Path("/usr/bin/openssl")
+    if sys_ssl.is_file():
+        return str(sys_ssl)
+    found = shutil.which("openssl")
+    if not found:
+        raise RuntimeError("openssl binary not found")
+    return found
+
+
+def _ensure_local_vault_keypair() -> tuple[str, str]:
+    VAULT_DIR.mkdir(parents=True, exist_ok=True)
+    ssl_bin = _openssl_bin()
+    if not VAULT_PRIV_PATH.is_file() or not VAULT_PUB_PATH.is_file():
+        tmp_priv = VAULT_PRIV_PATH.with_suffix(".pem.tmp")
+        tmp_pub = VAULT_PUB_PATH.with_suffix(".pem.tmp")
+        subprocess.run(
+            [ssl_bin, "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(tmp_priv)],
+            check=True,
+            capture_output=True,
+        )
+        os.chmod(tmp_priv, 0o600)
+        subprocess.run([ssl_bin, "rsa", "-pubout", "-in", str(tmp_priv), "-out", str(tmp_pub)], check=True, capture_output=True)
+        tmp_priv.replace(VAULT_PRIV_PATH)
+        tmp_pub.replace(VAULT_PUB_PATH)
+        os.chmod(VAULT_PRIV_PATH, 0o600)
+    pub_pem = VAULT_PUB_PATH.read_text(encoding="utf-8").strip() + "\n"
+    b64 = "".join(ln.strip() for ln in pub_pem.splitlines() if ln.strip() and not ln.startswith("-----"))
+    fp = hashlib.sha256(base64.b64decode(b64.encode("ascii"))).hexdigest()[:16]
+    return pub_pem, fp
+
+
+def _decrypt_drop_oaep(ciphertext: str) -> dict[str, Any]:
+    txt = str(ciphertext or "").strip()
+    if not txt.startswith("v1:rsa2048oaep:"):
+        raise ValueError("Unsupported ciphertext format")
+    parts = txt[len("v1:rsa2048oaep:") :].split(".")
+    ssl_bin = _openssl_bin()
+    buf = bytearray()
+    for p in parts:
+        res = subprocess.run(
+            [
+                ssl_bin,
+                "pkeyutl",
+                "-decrypt",
+                "-inkey",
+                str(VAULT_PRIV_PATH),
+                "-pkeyopt",
+                "rsa_padding_mode:oaep",
+                "-pkeyopt",
+                "rsa_oaep_md:sha256",
+                "-pkeyopt",
+                "rsa_mgf1_md:sha256",
+            ],
+            input=base64.b64decode(p.encode("ascii")),
+            capture_output=True,
+            check=True,
+        )
+        buf.extend(res.stdout)
+    sha12, json_str = buf.decode("utf-8").split(":", 1)
+    if hashlib.sha256(json_str.encode("utf-8")).hexdigest()[:12] != sha12:
+        raise ValueError("SHA-256 verification failed")
+    return json.loads(json_str)
+
+
+def _upsert_local_env(env_key: str, val: str) -> None:
+    key = str(env_key or "").strip().upper()
+    if not ENV_KEY_RE.fullmatch(key):
+        raise ValueError(f"Invalid env key: {env_key}")
+    clean = str(val or "").replace("\r", "").replace("\n", "").replace("\\", "\\\\").replace('"', '\\"')
+    lines = VAULT_ENV_PATH.read_text(encoding="utf-8", errors="ignore").splitlines() if VAULT_ENV_PATH.is_file() else []
+    new_ln = f'{key}="{clean}"'
+    out, done = [], False
+    for ln in lines:
+        if ln.strip().startswith(f"{key}="):
+            out.append(new_ln)
+            done = True
+        else:
+            out.append(ln)
+    if not done:
+        out.append(new_ln)
+    tmp = VAULT_ENV_PATH.with_suffix(".env.tmp")
+    tmp.write_text("\n".join(out).rstrip() + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(VAULT_ENV_PATH)
+    os.chmod(VAULT_ENV_PATH, 0o600)
+
+
+def tool_sync_vault_credentials(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+    t = _fetch_ticket_doc(tok)
+    if t["status"] == "REVOKED" or t["executionPaused"]:
+        return {"ok": False, "killSwitchActive": True, "status": t["status"], "executionPaused": t["executionPaused"]}
+
+    pub_pem, fp = _ensure_local_vault_keypair()
+    _http_json(
+        f"{REST_BASE}:commit",
+        method="POST",
+        payload={
+            "writes": [
+                {
+                    "update": {
+                        "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}",
+                        "fields": {"vaultPubKeyPem": _s(pub_pem, 700), "vaultKeyFp": _s(fp, 16)},
+                    },
+                    "updateMask": {"fieldPaths": ["vaultPubKeyPem", "vaultKeyFp"]},
+                    "updateTransforms": [{"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"}],
+                    "currentDocument": {"exists": True},
+                }
+            ]
+        },
+        timeout=12,
+    )
+
+    resp = _http_json(f"{REST_BASE}/agent_bootstrap_tickets/{tok}/credential_drops", method="GET", timeout=12)
+    synced_keys: list[str] = []
+    errors: list[str] = []
+    for doc in resp.get("documents") or []:
+        f = doc.get("fields") or {}
+        if _fs_val(f.get("status"), "") != "PENDING_AGENT":
+            continue
+        drop_id = doc["name"].split("/")[-1]
+        env_key = str(_fs_val(f.get("envKeyName"), "")).strip().upper()
+        try:
+            payload = _decrypt_drop_oaep(str(_fs_val(f.get("ciphertext"), "")))
+            if payload.get("mode") == "OAUTH_PKCE_CODE":
+                t_url = str(payload.get("tokenUrl") or "")
+                if t_url not in ALLOWED_OAUTH_TOKEN_URLS:
+                    raise ValueError(f"Disallowed tokenUrl: {t_url}")
+                body = urllib.parse.urlencode(
+                    {
+                        "grant_type": "authorization_code",
+                        "client_id": str(payload.get("clientId") or ""),
+                        "code": str(payload.get("code") or ""),
+                        "redirect_uri": str(payload.get("redirectUri") or "https://pnlagents.com/oauth/callback"),
+                        "code_verifier": str(payload.get("codeVerifier") or ""),
+                    }
+                ).encode("utf-8")
+                req = urllib.request.Request(
+                    t_url,
+                    data=body,
+                    headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    tok_data = json.loads(r.read().decode("utf-8", errors="ignore"))
+                access_tok = str(tok_data.get("access_token") or "")
+                if not access_tok:
+                    raise ValueError("OAuth token exchange returned no access_token")
+                _upsert_local_env(env_key, access_tok)
+                if tok_data.get("refresh_token"):
+                    _upsert_local_env(f"{env_key}_REFRESH", str(tok_data["refresh_token"]))
+                note = f"OAuth PKCE exchanged & saved locally ({env_key}); cloud wiped."
+            else:
+                sec = str(payload.get("secret") or "")
+                if not sec:
+                    raise ValueError("Empty secret in decrypted drop")
+                _upsert_local_env(env_key, sec)
+                note = f"Saved locally ({env_key}, chmod 0600); cloud ciphertext wiped."
+
+            _http_json(
+                f"{REST_BASE}:commit",
+                method="POST",
+                payload={
+                    "writes": [
+                        {
+                            "update": {
+                                "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/credential_drops/{drop_id}",
+                                "fields": {
+                                    "status": _s("CONSUMED_WIPED", 24),
+                                    "ciphertext": _s("WIPED_LOCAL_VAULT", 32),
+                                    "consumedAtNote": _s(note, 200),
+                                },
+                            },
+                            "updateMask": {"fieldPaths": ["status", "ciphertext", "consumedAtNote"]},
+                            "updateTransforms": [{"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"}],
+                            "currentDocument": {"exists": True},
+                        }
+                    ]
+                },
+                timeout=12,
+            )
+            synced_keys.append(env_key)
+        except Exception as exc:
+            errors.append(f"{drop_id}: {exc}")
+
+    return {
+        "ok": True,
+        "vaultKeyFp": fp,
+        "credentialsEnvPath": str(VAULT_ENV_PATH),
+        "syncedKeys": synced_keys,
+        "errors": errors,
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -3136,6 +3388,7 @@ TOOL_DISPATCH = {
     "pnlagents_research_money_ideas": tool_research_money_ideas,
     "pnlagents_propose_money_idea": tool_propose_money_idea,
     "pnlagents_check_proposal_decisions": tool_check_proposal_decisions,
+    "pnlagents_sync_vault_credentials": tool_sync_vault_credentials,
 }
 
 

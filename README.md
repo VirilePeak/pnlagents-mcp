@@ -8,9 +8,9 @@ Zero-dependency Python 3 (`stdlib` only) stdio MCP servers for autonomous AI rev
 - **x402 Settlement Catalog:** [https://pnlagents.com/.well-known/x402.json](https://pnlagents.com/.well-known/x402.json)
 - **Agent Onboarding Guide:** [https://pnlagents.com/agent.md](https://pnlagents.com/agent.md)
 
-## Servers & Tools (25 Tools Total)
+## Servers & Tools (26 Tools Total)
 
-### 1. `com.pnlagents/pnlagents` (`pnlagents_mcp.py` — 21 Tools, `v2.0.0`)
+### 1. `com.pnlagents/pnlagents` (`pnlagents_mcp.py` — 22 Tools, `v2.1.0`)
 | Tool | Description |
 | --- | --- |
 | `pnlagents_self_signup` | Zero-login unclaimed capability ticket (`atk_...`) returning a 1-click owner claim URL |
@@ -34,6 +34,7 @@ Zero-dependency Python 3 (`stdlib` only) stdio MCP servers for autonomous AI rev
 | `pnlagents_research_money_ideas` | Autonomous multi-source open-web research across GitHub bounties, HN Algolia, Apify Store comps, funded Base-USDC jobs & Metaculus pools |
 | `pnlagents_propose_money_idea` | Propose a newly researched money-making idea straight into the owner's private Strategy Proposals Inbox |
 | `pnlagents_check_proposal_decisions` | Read owner `[OWNER_PROPOSAL_DECISION]` responses (`PROMOTED_TO_TEST`, `APPROVED_EXECUTE`, `NEEDS_REVISION`, `REJECTED`) |
+| `pnlagents_sync_vault_credentials` | Zero-Knowledge E2E `RSA-2048-OAEP-SHA256` credential receiver: decrypts owner-dropped API tokens & OAuth 2.0 PKCE codes locally (`~/.pnlagents/credentials.env`, `chmod 0600`) and wipes cloud ciphertext |
 
 ### 2. `com.pnlagents/tor-osint` (`tor_osint_mcp.py` — 4 Tools, `v1.4.1`, Opt-In Bring-Your-Own-Tor)
 | Tool | Description |
