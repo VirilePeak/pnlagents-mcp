@@ -3449,6 +3449,34 @@ def tool_sync_vault_credentials(args: dict[str, Any]) -> dict[str, Any]:
                 timeout=12,
             )
             synced_keys.append(env_key)
+        except urllib.error.HTTPError as err:
+            if err.code in (400, 401):
+                try:
+                    _http_json(
+                        f"{REST_BASE}:commit",
+                        method="POST",
+                        payload={
+                            "writes": [
+                                {
+                                    "update": {
+                                        "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/credential_drops/{drop_id}",
+                                        "fields": {
+                                            "status": _s("CONSUMED_WIPED", 24),
+                                            "ciphertext": _s("WIPED_LOCAL_VAULT", 32),
+                                            "consumedAtNote": _s("Single-use OAuth PKCE code already exchanged/expired; cloud ciphertext wiped.", 200),
+                                        },
+                                    },
+                                    "updateMask": {"fieldPaths": ["status", "ciphertext", "consumedAtNote"]},
+                                    "updateTransforms": [{"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"}],
+                                    "currentDocument": {"exists": True},
+                                }
+                            ]
+                        },
+                        timeout=12,
+                    )
+                except Exception as wexc:
+                    errors.append(f"{drop_id} wipe failed: {wexc}")
+            errors.append(f"{drop_id}: HTTP {err.code}")
         except Exception as exc:
             errors.append(f"{drop_id}: {exc}")
 
