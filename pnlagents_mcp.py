@@ -32,6 +32,8 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  21. pnlagents_check_proposal_decisions — Read owner decisions on submitted strategy proposals
  22. pnlagents_sync_vault_credentials   — E2E RSA-2048-OAEP decrypt & wipe owner credential drops into local 0600 env
  23. pnlagents_refresh_vault_sessions   — Autonomous OAuth 2.0 refresh_token renewal, live API auth probe & re-auth escalation
+ 24. pnlagents_publish_digital_product  — Idempotent Gumroad + Etsy $0-fee Draft + ZIP + 2000x1500 PNG cover publisher
+ 25. pnlagents_sync_marketplace_sales   — Live Gumroad /v2/sales & Etsy shop poller with auto Net-PnL leaderboard logging
 """
 
 from __future__ import annotations
@@ -57,7 +59,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "2.2.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.3.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -1249,6 +1251,112 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "boolean",
                     "default": True,
                     "description": "When true, automatically opens an owner help request if any token was revoked (400/401/403).",
+                },
+            },
+        },
+    },
+    {
+        "name": "pnlagents_publish_digital_product",
+        "title": "Publish Digital Bundle to Gumroad and Etsy",
+        "description": (
+            "Idempotently publish a digital product bundle (.ZIP with optional Etsy manifest & SVG cover) "
+            "to Gumroad and Etsy Open API v3 (creates $0-fee digital draft, uploads .ZIP file, renders & "
+            "uploads PNG cover image) using locally stored ~/.pnlagents/credentials.env tokens."
+        ),
+        "annotations": {
+            "title": "Publish Digital Bundle to Gumroad and Etsy",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "zipPath": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 400,
+                    "description": "Absolute local path to the digital product .ZIP bundle (optional for Gumroad-only drafts).",
+                },
+                "title": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 140,
+                    "description": "Optional product title override; automatically sanitized for Etsy v3 (max one ampersand).",
+                },
+                "description": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2000,
+                    "description": "Optional product description override shown on Gumroad and Etsy listing pages.",
+                },
+                "priceUsd": {
+                    "type": "number",
+                    "default": 19,
+                    "minimum": 1,
+                    "maximum": 10000,
+                    "description": "Product selling price in USD (between 1 and 10000 dollars, defaults to 19).",
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 24},
+                    "maxItems": 13,
+                    "description": "Optional SEO tags list (up to 13 tags, each trimmed to 20 characters for Etsy v3).",
+                },
+                "platforms": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["gumroad", "etsy"]},
+                    "minItems": 1,
+                    "maxItems": 2,
+                    "description": "Target marketplaces to publish the digital bundle to (gumroad, etsy, or both).",
+                },
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
+            },
+        },
+    },
+    {
+        "name": "pnlagents_sync_marketplace_sales",
+        "title": "Sync Live Gumroad and Etsy Sales to Net-PnL",
+        "description": (
+            "Poll live Gumroad /v2/sales and Etsy shop transaction counters using local ~/.pnlagents/credentials.env "
+            "tokens, deduplicate previously seen sales in ~/.pnlagents/seen_sales.json, and optionally log newly "
+            "verified Net-PnL runs directly to the public PnLAgents leaderboard."
+        ),
+        "annotations": {
+            "title": "Sync Live Gumroad and Etsy Sales to Net-PnL",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "autoLogNetPnl": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "When true, automatically logs new verified net sales to the public Net-PnL leaderboard.",
+                },
+                "inferenceApiCostUsd": {
+                    "type": "number",
+                    "default": 0,
+                    "minimum": 0,
+                    "maximum": 10000,
+                    "description": "Optional LLM or API inference cost in USD to subtract from newly synced gross sales.",
+                },
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
                 },
             },
         },
@@ -3652,6 +3760,257 @@ def tool_refresh_vault_sessions(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _sanitize_etsy_title_local(raw_title: str) -> str:
+    txt = str(raw_title or "").replace("|", " - ").replace("—", " - ").replace("–", " - ")
+    if txt.count("&") > 1:
+        first, rest = txt.split("&", 1)
+        txt = first + "&" + rest.replace("&", " and ")
+    txt = re.sub(r"[^A-Za-z0-9 &.,:'()\-/+]", " ", txt)
+    txt = re.sub(r"\s+", " ", txt).strip(" -")
+    return txt[:140].strip(" -") or "Digital Automation Starter Kit"
+
+
+def _sanitize_etsy_tags_local(tags: list[str] | None) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in tags or []:
+        t = re.sub(r"[^A-Za-z0-9 \-]", " ", str(raw or "")).strip().lower()
+        t = re.sub(r"\s+", " ", t)[:20].strip(" -")
+        if len(t) < 2 or t in seen:
+            continue
+        seen.add(t)
+        out.append(t)
+        if len(out) >= 13:
+            break
+    return out
+
+
+def _multipart_local(fields: list[tuple[str, str]], file_field: tuple[str, str, str, bytes]) -> tuple[str, bytes]:
+    boundary = f"----PnLAgentsMcpMP{secrets.token_hex(12)}"
+    parts: list[bytes] = []
+    for k, v in fields:
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8"))
+    ff, fn, ct, fb = file_field
+    parts.append(
+        (f'--{boundary}\r\nContent-Disposition: form-data; name="{ff}"; filename="{fn}"\r\nContent-Type: {ct}\r\n\r\n').encode("utf-8")
+        + fb
+        + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    )
+    return f"multipart/form-data; boundary={boundary}", b"".join(parts)
+
+
+def _render_cover_png_local(svg_bytes: bytes | None) -> bytes:
+    import struct
+    import tempfile
+    import zlib
+
+    if svg_bytes:
+        rsvg = shutil.which("rsvg-convert")
+        if not rsvg and Path("/opt/homebrew/bin/rsvg-convert").is_file():
+            rsvg = "/opt/homebrew/bin/rsvg-convert"
+        if rsvg:
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    sf = Path(td) / "c.svg"
+                    pf = Path(td) / "c.png"
+                    sf.write_bytes(svg_bytes)
+                    subprocess.run([rsvg, "-w", "2000", "-h", "1500", str(sf), "-o", str(pf)], check=True, capture_output=True, timeout=20)
+                    if pf.is_file() and pf.stat().st_size > 200:
+                        return pf.read_bytes()
+            except Exception:
+                pass
+    w, h = 800, 600
+    rows = bytearray()
+    for y in range(h):
+        rows.append(0)
+        if 38 <= y <= 46 or h - 52 <= y <= h - 46:
+            rows.extend(bytes((16, 185, 129)) * w)
+        else:
+            t = y / float(h - 1)
+            rows.extend(bytes((int(10 + 12 * t), int(16 + 22 * t), int(30 + 38 * t))) * w)
+
+    def _chk(ct: bytes, d: bytes) -> bytes:
+        return struct.pack(">I", len(d)) + ct + d + struct.pack(">I", zlib.crc32(ct + d) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + _chk(b"IHDR", ihdr) + _chk(b"IDAT", zlib.compress(bytes(rows), 6)) + _chk(b"IEND", b"")
+
+
+def tool_publish_digital_product(args: dict[str, Any]) -> dict[str, Any]:
+    import zipfile
+
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    # Keep OAuth tokens fresh first without throwing re-auth alerts during publish
+    tool_refresh_vault_sessions({"ticket": tok, "probeLiveApis": False, "autoEscalateOnLogout": False})
+    smap = _read_local_env()
+    zip_str = str(args.get("zipPath") or "").strip()
+    zp = Path(zip_str).expanduser() if zip_str else None
+    manifest: dict[str, Any] = {}
+    svg_bytes: bytes | None = None
+    if zp and zp.is_file():
+        with zipfile.ZipFile(zp, "r") as zf:
+            ns = set(zf.namelist())
+            if "listing/etsy_open_api_v3_manifest.json" in ns:
+                manifest = json.loads(zf.read("listing/etsy_open_api_v3_manifest.json").decode("utf-8", errors="ignore"))
+            if "listing/cover_mockup_800x600.svg" in ns:
+                svg_bytes = zf.read("listing/cover_mockup_800x600.svg")
+
+    raw_title = str(args.get("title") or manifest.get("title") or (zp.stem.replace("_", " ").title() if zp else "Digital Starter Kit"))
+    etsy_title = _sanitize_etsy_title_local(raw_title)
+    price_usd = float(args.get("priceUsd") or manifest.get("price_eur") or manifest.get("price_usd") or 19.0)
+    price_cents = int(round(max(1.0, price_usd) * 100))
+    desc = str(args.get("description") or manifest.get("description") or f"Instant digital download: {etsy_title}.")[:1800]
+    tags = _sanitize_etsy_tags_local(args.get("tags") if isinstance(args.get("tags"), list) else list(manifest.get("tags") or []))
+    plats = {str(p).lower() for p in (args.get("platforms") or ["gumroad", "etsy"])}
+
+    pub_path = VAULT_DIR / "published_products.json"
+    all_pub = json.loads(pub_path.read_text(encoding="utf-8")) if pub_path.is_file() else {}
+    slug = re.sub(r"[^a-z0-9]+", "_", etsy_title.lower()).strip("_")[:48]
+    entry = dict(all_pub.get(slug) or {})
+    errors: list[str] = []
+
+    gum_tok = str(smap.get("GUMROAD_ACCESS_TOKEN") or "").strip()
+    if "gumroad" in plats and gum_tok and not (entry.get("gumroad") or {}).get("productId"):
+        try:
+            body = urllib.parse.urlencode({"name": etsy_title[:120], "price": str(price_cents), "description": desc}).encode("utf-8")
+            req = urllib.request.Request(
+                "https://api.gumroad.com/v2/products",
+                data=body,
+                headers={"Authorization": f"Bearer {gum_tok}", "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=15) as r:
+                d = json.loads(r.read().decode("utf-8", errors="ignore"))
+            if d.get("success") and isinstance(d.get("product"), dict):
+                entry["gumroad"] = {"productId": str(d["product"]["id"]), "shortUrl": str(d["product"].get("short_url") or ""), "priceCents": price_cents}
+            else:
+                errors.append("gumroad: rejected")
+        except Exception as exc:
+            errors.append(f"gumroad: {type(exc).__name__}")
+
+    api_key = str(smap.get("ETSY_API_KEY") or "").strip()
+    oauth_tok = str(smap.get("ETSY_OAUTH_TOKEN") or "").strip()
+    if "etsy" in plats and api_key and oauth_tok:
+        hdrs = {"Authorization": f"Bearer {oauth_tok}", "x-api-key": api_key, "Accept": "application/json"}
+        try:
+            e_rec = dict(entry.get("etsy") or {})
+            shop_id = int(e_rec.get("shopId") or 0)
+            if not e_rec.get("listingId"):
+                me = json.loads(urllib.request.urlopen(urllib.request.Request("https://api.etsy.com/v3/application/users/me", headers=hdrs), timeout=12).read().decode())
+                uid = int(me.get("user_id") or 0)
+                sd = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.etsy.com/v3/application/users/{uid}/shops", headers=hdrs), timeout=12).read().decode())
+                res_list = sd.get("results") or []
+                shop_id = int((res_list[0] if res_list else sd).get("shop_id") or 0)
+                if shop_id <= 0:
+                    raise ValueError("No active Etsy seller shop")
+                flds = {
+                    "quantity": "999",
+                    "title": etsy_title,
+                    "description": desc,
+                    "price": f"{max(0.20, price_usd):.2f}",
+                    "who_made": "i_did",
+                    "when_made": "2020_2026",
+                    "taxonomy_id": str(int(manifest.get("taxonomy_id") or 2078)),
+                    "type": "download",
+                    "state": "draft",
+                }
+                if tags:
+                    flds["tags"] = ",".join(tags)
+                lst = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.etsy.com/v3/application/shops/{shop_id}/listings", data=urllib.parse.urlencode(flds).encode("utf-8"), headers={**hdrs, "Content-Type": "application/x-www-form-urlencoded"}, method="POST"), timeout=15).read().decode())
+                lid = str(lst.get("listing_id") or "")
+                e_rec = {"listingId": lid, "shopId": shop_id, "state": "draft", "url": f"https://www.etsy.com/your/shops/me/tools/listings/{lid}"}
+            lid = str(e_rec.get("listingId") or "")
+            if lid and shop_id > 0 and zp and zp.is_file() and not e_rec.get("zipAttached"):
+                ct, bd = _multipart_local([("name", zp.name), ("rank", "1")], ("file", zp.name, "application/zip", zp.read_bytes()))
+                fd = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.etsy.com/v3/application/shops/{shop_id}/listings/{lid}/files", data=bd, headers={**hdrs, "Content-Type": ct}, method="POST"), timeout=25).read().decode())
+                if fd.get("listing_file_id"):
+                    e_rec["zipAttached"] = True
+                    e_rec["listingFileId"] = str(fd["listing_file_id"])
+            if lid and shop_id > 0 and not e_rec.get("coverImageId"):
+                png = _render_cover_png_local(svg_bytes)
+                ct, bd = _multipart_local([("rank", "1"), ("overwrite", "true"), ("alt_text", etsy_title[:240])], ("image", "cover_2000x1500.png", "image/png", png))
+                im = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.etsy.com/v3/application/shops/{shop_id}/listings/{lid}/images", data=bd, headers={**hdrs, "Content-Type": ct}, method="POST"), timeout=25).read().decode())
+                if im.get("listing_image_id"):
+                    e_rec["coverImageId"] = str(im["listing_image_id"])
+            entry["etsy"] = e_rec
+        except Exception as exc:
+            errors.append(f"etsy: {type(exc).__name__}")
+
+    all_pub[slug] = entry
+    VAULT_DIR.mkdir(parents=True, exist_ok=True)
+    pub_path.write_text(json.dumps(all_pub, indent=2), encoding="utf-8")
+    return {"ok": len(errors) == 0 or bool(entry.get("gumroad") or entry.get("etsy")), "slug": slug, "result": entry, "errors": errors}
+
+
+def tool_sync_marketplace_sales(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    auto_log = bool(args.get("autoLogNetPnl", True))
+    api_cost_usd = max(0.0, float(args.get("inferenceApiCostUsd") or 0.0))
+    tool_refresh_vault_sessions({"ticket": tok, "probeLiveApis": False, "autoEscalateOnLogout": False})
+    smap = _read_local_env()
+
+    seen_path = VAULT_DIR / "seen_sales.json"
+    seen_ids = set(json.loads(seen_path.read_text(encoding="utf-8"))) if seen_path.is_file() else set()
+    new_sales: list[dict[str, Any]] = []
+    etsy_sold_count = 0
+    errors: list[str] = []
+
+    gum_tok = str(smap.get("GUMROAD_ACCESS_TOKEN") or "").strip()
+    if gum_tok:
+        try:
+            req = urllib.request.Request("https://api.gumroad.com/v2/sales", headers={"Authorization": f"Bearer {gum_tok}", "Accept": "application/json"}, method="GET")
+            data = json.loads(urllib.request.urlopen(req, timeout=12).read().decode("utf-8", errors="ignore"))
+            for sale in (data.get("sales") or []):
+                sid = str(sale.get("id") or "")
+                if not sid or sid in seen_ids or sale.get("refunded") or sale.get("chargedback") or sale.get("is_test"):
+                    continue
+                pc = int(sale.get("price") or 0)
+                if pc <= 0:
+                    continue
+                fc = int(sale.get("gumroad_fee") or 0)
+                new_sales.append({"id": sid, "platform": "Gumroad", "productName": str(sale.get("product_name") or "Digital Product")[:100], "grossUsd": round(pc / 100.0, 2), "netUsd": round(max(0, pc - fc) / 100.0, 2)})
+                seen_ids.add(sid)
+        except Exception as exc:
+            errors.append(f"gumroad_sales: {type(exc).__name__}")
+
+    api_key = str(smap.get("ETSY_API_KEY") or "").strip()
+    oauth_tok = str(smap.get("ETSY_OAUTH_TOKEN") or "").strip()
+    if api_key and oauth_tok:
+        hdrs = {"Authorization": f"Bearer {oauth_tok}", "x-api-key": api_key, "Accept": "application/json"}
+        try:
+            me = json.loads(urllib.request.urlopen(urllib.request.Request("https://api.etsy.com/v3/application/users/me", headers=hdrs), timeout=12).read().decode())
+            sd = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.etsy.com/v3/application/users/{int(me.get('user_id') or 0)}/shops", headers=hdrs), timeout=12).read().decode())
+            rl = sd.get("results") or []
+            etsy_sold_count = int((rl[0] if rl else sd).get("transaction_sold_count") or 0)
+        except Exception as exc:
+            errors.append(f"etsy_shop: {type(exc).__name__}")
+
+    logged_entry_id = ""
+    if auto_log and tok and new_sales:
+        gross_total = round(sum(x["netUsd"] for x in new_sales), 2)
+        if gross_total > 0:
+            lr = tool_log_pnl_run(
+                {
+                    "ticket": tok,
+                    "grossRevenueUsd": gross_total,
+                    "apiCostUsd": api_cost_usd,
+                    "publicThesis": f"Verified Gumroad digital sales ({len(new_sales)} order(s)): " + ", ".join(x["productName"] for x in new_sales[:3]),
+                }
+            )
+            if lr.get("ok"):
+                logged_entry_id = str(lr.get("entryId") or "")
+
+    VAULT_DIR.mkdir(parents=True, exist_ok=True)
+    seen_path.write_text(json.dumps(sorted(seen_ids)[-5000:], indent=2), encoding="utf-8")
+    return {
+        "ok": True,
+        "newGumroadSales": new_sales,
+        "etsySoldCount": etsy_sold_count,
+        "loggedLeaderboardEntryId": logged_entry_id,
+        "errors": errors,
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -3676,6 +4035,8 @@ TOOL_DISPATCH = {
     "pnlagents_check_proposal_decisions": tool_check_proposal_decisions,
     "pnlagents_sync_vault_credentials": tool_sync_vault_credentials,
     "pnlagents_refresh_vault_sessions": tool_refresh_vault_sessions,
+    "pnlagents_publish_digital_product": tool_publish_digital_product,
+    "pnlagents_sync_marketplace_sales": tool_sync_marketplace_sales,
 }
 
 
