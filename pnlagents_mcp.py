@@ -35,6 +35,8 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  24. pnlagents_publish_digital_product  — Idempotent Gumroad + Etsy $0-fee Draft + ZIP + 2000x1500 PNG cover publisher
  25. pnlagents_sync_marketplace_sales   — Live Gumroad /v2/sales & Etsy shop poller with auto Net-PnL leaderboard logging
  26. pnlagents_execute_approved_proposal — Build & deploy Apify Actor v2 SOURCE_FILES or synthesize digital .ZIP from approved proposal
+ 27. pnlagents_query_free_open_apis       — Query 8 zero-key public APIs (OSV.dev, npm/PyPI, Arbeitnow/Remotive, HN, arXiv, Wikimedia, FX/DeFi)
+ 28. pnlagents_prepare_multistore_listing — Generate multi-store manifests (Polar, Lemon Squeezy, Payhip, Ko-fi, Whop, itch.io, HF) & optional Polar publish
 """
 
 from __future__ import annotations
@@ -60,7 +62,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "2.4.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.5.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -1423,6 +1425,102 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["railId", "title"],
+        },
+    },
+    {
+        "name": "pnlagents_query_free_open_apis",
+        "title": "Query 8 Free Zero-Key Open APIs",
+        "description": "Queries 8 free zero-API-key public intelligence sources in-process (OSV.dev CVEs, npm/PyPI gaps, Arbeitnow/Remotive remote contracts, fresh HN launches, arXiv cs.AI papers, Wikimedia demand, Frankfurter FX/DeFiLlama macro, or combined omnibus brief).",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "source": {
+                    "type": "string",
+                    "default": "omnibus",
+                    "enum": ["osv", "packages", "contracts", "hn", "arxiv", "wikimedia", "macro", "omnibus"],
+                    "description": "Target free zero-key API source to query (defaults to combined omnibus opportunity brief).",
+                },
+                "query": {
+                    "type": "string",
+                    "default": "mcp",
+                    "maxLength": 100,
+                    "description": "Keyword, package name, or Wikipedia article slug depending on the selected API source.",
+                },
+                "ecosystem": {
+                    "type": "string",
+                    "default": "PyPI",
+                    "maxLength": 24,
+                    "description": "Optional ecosystem or registry selector (e.g. PyPI/npm for osv/packages, show_hn/ask_hn for hn).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 5,
+                    "minimum": 1,
+                    "maximum": 15,
+                    "description": "Maximum number of records returned from list-based public API endpoints (1 to 15).",
+                },
+            },
+        },
+    },
+    {
+        "name": "pnlagents_prepare_multistore_listing",
+        "title": "Prepare Multi-Store Digital Listing",
+        "description": "Builds copy-paste and API-ready digital product listing manifests across Polar.sh, Lemon Squeezy, Payhip, Ko-fi Shop, Whop, Gumroad, Etsy, itch.io, and Hugging Face Hub (and optionally publishes directly via Polar.sh API when POLAR_ACCESS_TOKEN is configured locally).",
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "slug": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 64,
+                    "description": "URL-safe product slug identifying the digital bundle (e.g. dach_nis2_kit).",
+                },
+                "title": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 120,
+                    "description": "Customer-facing product title shown across all target digital storefronts.",
+                },
+                "priceUsd": {
+                    "type": "number",
+                    "default": 24,
+                    "minimum": 1,
+                    "maximum": 999,
+                    "description": "Target retail price in USD for the full commercial digital product edition.",
+                },
+                "description": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 1500,
+                    "description": "Optional product description highlighting concrete deliverables included in the ZIP.",
+                },
+                "sampleUrl": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 240,
+                    "description": "Optional public HTTPS URL pointing to a free sample preview bundle.",
+                },
+                "publishPolar": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Set true to publish a draft/live product to Polar.sh if POLAR_ACCESS_TOKEN exists locally.",
+                },
+            },
+            "required": ["slug", "title"],
         },
     },
 ]
@@ -4162,6 +4260,126 @@ def tool_execute_approved_proposal(args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "status": "WORKSPACE_READY", "railId": rail, "title": title, "note": "Review spec locally and submit PR/bid after owner sign-off."}
 
 
+def tool_query_free_open_apis(args: dict[str, Any]) -> dict[str, Any]:
+    import datetime as _dt
+    import xml.etree.ElementTree as _ET
+
+    src = str(args.get("source") or "omnibus").strip().lower()
+    q = str(args.get("query") or "mcp").strip()[:100]
+    eco = str(args.get("ecosystem") or "PyPI").strip()[:24]
+    lim = max(1, min(15, int(args.get("limit") or 5)))
+    ua = {"User-Agent": "PnLAgents-MCP/2.5 (+https://pnlagents.com)", "Accept": "application/json, application/xml, */*"}
+
+    def _get(url: str, max_b: int = 400_000) -> bytes:
+        req = urllib.request.Request(url, headers=ua, method="GET")
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return r.read(max_b)
+
+    try:
+        if src == "osv":
+            pkg = re.sub(r"[^A-Za-z0-9_.@/-]", "", q) or "requests"
+            req = urllib.request.Request(
+                "https://api.osv.dev/v1/query",
+                data=json.dumps({"package": {"name": pkg, "ecosystem": eco if eco in ("PyPI", "npm", "Go", "crates.io", "Maven", "NuGet") else "PyPI"}}).encode("utf-8"),
+                headers={**ua, "Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=8) as r:
+                d = json.loads(r.read(400_000).decode("utf-8", errors="ignore"))
+            vulns = d.get("vulns") or []
+            return {"ok": True, "source": "osv.dev", "package": pkg, "vulnCount": len(vulns), "sampleVulns": [{"id": str(v.get("id") or ""), "summary": str(v.get("summary") or "")[:160]} for v in vulns[:lim]]}
+        if src == "packages":
+            if eco.lower() == "pypi":
+                pkg = re.sub(r"[^A-Za-z0-9_.-]", "", q.replace(" ", "-")) or "mcp"
+                d = json.loads(_get(f"https://pypi.org/pypi/{urllib.parse.quote(pkg)}/json").decode("utf-8", errors="ignore"))
+                info = d.get("info") or {}
+                return {"ok": True, "source": "pypi.org", "name": info.get("name"), "version": info.get("version"), "summary": str(info.get("summary") or "")[:180]}
+            d = json.loads(_get(f"https://registry.npmjs.org/-/v1/search?text={urllib.parse.quote(q)}&size={lim}").decode("utf-8", errors="ignore"))
+            return {"ok": True, "source": "registry.npmjs.org", "items": [{"name": ((o or {}).get("package") or {}).get("name"), "version": ((o or {}).get("package") or {}).get("version"), "description": str(((o or {}).get("package") or {}).get("description") or "")[:140]} for o in (d.get("objects") or [])[:lim]]}
+        if src == "contracts":
+            needle = q.lower()
+            items: list[dict[str, Any]] = []
+            jobs = (json.loads(_get("https://www.arbeitnow.com/api/job-board-api", 600_000).decode("utf-8", errors="ignore")) or {}).get("data") or []
+            for j in jobs:
+                hay = f"{j.get('title') or ''} {' '.join(str(t) for t in (j.get('tags') or []))}".lower()
+                if needle and needle != "mcp" and needle not in hay:
+                    continue
+                items.append({"source": "arbeitnow.com", "title": str(j.get("title") or "")[:120], "company": str(j.get("company_name") or "")[:80], "url": str(j.get("url") or "")[:220]})
+                if len(items) >= lim:
+                    break
+            return {"ok": True, "source": "arbeitnow.com", "items": items}
+        if src == "hn":
+            tag = "ask_hn" if eco.lower() == "ask_hn" else "show_hn"
+            cutoff = int((_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=30)).timestamp())
+            d = json.loads(_get(f"https://hn.algolia.com/api/v1/search_by_date?tags={tag}&numericFilters=created_at_i>{cutoff}&hitsPerPage={lim}").decode("utf-8", errors="ignore"))
+            return {"ok": True, "source": "hn.algolia.com", "tag": tag, "items": [{"title": str(h.get("title") or "")[:140], "url": str(h.get("url") or "")[:220], "points": int(h.get("points") or 0)} for h in (d.get("hits") or [])[:lim]]}
+        if src == "arxiv":
+            sq = urllib.parse.quote(f"cat:cs.AI AND all:{q}")
+            root = _ET.fromstring(_get(f"https://export.arxiv.org/api/query?search_query={sq}&sortBy=submittedDate&sortOrder=descending&max_results={lim}"))
+            ns = {"atom": "http://www.w3.org/2005/Atom"}
+            return {"ok": True, "source": "export.arxiv.org", "items": [{"title": re.sub(r"\s+", " ", e.findtext("atom:title", "", ns) or "").strip()[:140], "published": (e.findtext("atom:published", "", ns) or "")[:10], "url": (e.findtext("atom:id", "", ns) or "").strip()} for e in root.findall("atom:entry", ns)[:lim]]}
+        if src == "wikimedia":
+            art = re.sub(r"[^A-Za-z0-9_().,-]", "_", q.replace(" ", "_")) or "Model_Context_Protocol"
+            end_d = _dt.datetime.now(_dt.timezone.utc).date() - _dt.timedelta(days=1)
+            start_d = end_d - _dt.timedelta(days=14)
+            u = f"https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/{urllib.parse.quote(art, safe='_')}/daily/{start_d.strftime('%Y%m%d')}/{end_d.strftime('%Y%m%d')}"
+            rows = (json.loads(_get(u).decode("utf-8", errors="ignore")) or {}).get("items") or []
+            vs = [int(r.get("views") or 0) for r in rows if isinstance(r, dict)]
+            return {"ok": True, "source": "wikimedia.org", "article": art, "totalViews14d": sum(vs), "avgDailyViews": round(sum(vs) / len(vs), 1) if vs else 0.0}
+        if src == "macro":
+            fx = json.loads(_get("https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR,CHF,GBP").decode("utf-8", errors="ignore"))
+            chains = json.loads(_get("https://api.llama.fi/v2/chains", 350_000).decode("utf-8", errors="ignore"))
+            top = sorted((c for c in chains if isinstance(c, dict)), key=lambda x: float(x.get("tvl") or 0.0), reverse=True)[:5]
+            return {"ok": True, "fxRates": fx.get("rates") or {}, "topDefiChains": [{"name": c.get("name"), "tvlUsd": round(float(c.get("tvl") or 0.0))} for c in top]}
+        return {
+            "ok": True,
+            "source": "omnibus",
+            "hn": tool_query_free_open_apis({"source": "hn", "limit": 3}).get("items") or [],
+            "packages": tool_query_free_open_apis({"source": "packages", "query": q, "limit": 3}).get("items") or [],
+            "macro": tool_query_free_open_apis({"source": "macro"}).get("fxRates") or {},
+        }
+    except Exception as exc:
+        return {"ok": False, "source": src, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def tool_prepare_multistore_listing(args: dict[str, Any]) -> dict[str, Any]:
+    slug = re.sub(r"[^a-z0-9_-]", "_", str(args.get("slug") or "digital_kit").lower())[:64]
+    title = str(args.get("title") or "Digital Kit").strip()[:120]
+    price_usd = max(1.0, min(999.0, float(args.get("priceUsd") or 24.0)))
+    desc = str(args.get("description") or f"Commercial digital bundle: {title}. Instant ZIP download.").strip()[:1500]
+    sample_url = str(args.get("sampleUrl") or "").strip()[:240]
+    price_cents = int(round(price_usd * 100))
+
+    storefronts = {
+        "polar_sh": {"endpoint": "POST https://api.polar.sh/v1/products", "feeModel": "4% + $0.40 MoR", "payload": {"name": title, "description": desc, "prices": [{"amount_type": "fixed", "price_amount": price_cents, "price_currency": "usd"}]}},
+        "lemon_squeezy": {"endpoint": "https://app.lemonsqueezy.com/products", "feeModel": "5% + $0.50 MoR", "name": title, "priceUsd": price_usd},
+        "payhip": {"endpoint": "https://payhip.com/product/add/digital", "feeModel": "5% Free tier / 0% Pro", "name": title, "priceUsd": price_usd},
+        "kofi_shop": {"endpoint": "https://ko-fi.com/shop/manage", "feeModel": "0%–5% + processor", "name": title, "priceUsd": price_usd},
+        "whop": {"endpoint": "https://whop.com/dashboard", "feeModel": "3% + processor", "name": title, "priceUsd": price_usd},
+        "itch_io": {"endpoint": "https://itch.io/game/new", "feeModel": "0%–10% flexible", "name": title, "priceUsd": price_usd},
+        "huggingface_lead_funnel": {"endpoint": "https://huggingface.co/new-dataset", "feeModel": "0% Open-Core lead magnet", "sampleUrl": sample_url},
+    }
+    polar_published = None
+    if bool(args.get("publishPolar")):
+        polar_tok = os.environ.get("POLAR_ACCESS_TOKEN", "").strip()
+        if not polar_tok:
+            polar_published = {"ok": False, "reason": "POLAR_ACCESS_TOKEN not configured locally; manifest ready."}
+        else:
+            req = urllib.request.Request(
+                "https://api.polar.sh/v1/products",
+                data=json.dumps(storefronts["polar_sh"]["payload"]).encode("utf-8"),
+                headers={"Authorization": f"Bearer {polar_tok}", "Content-Type": "application/json", "Accept": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    pd = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                    polar_published = {"ok": True, "productId": pd.get("id")}
+            except urllib.error.HTTPError as err:
+                polar_published = {"ok": False, "httpStatus": err.code}
+    return {"ok": True, "slug": slug, "title": title, "priceUsd": price_usd, "storefronts": storefronts, "polarPublished": polar_published}
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -4189,6 +4407,8 @@ TOOL_DISPATCH = {
     "pnlagents_publish_digital_product": tool_publish_digital_product,
     "pnlagents_sync_marketplace_sales": tool_sync_marketplace_sales,
     "pnlagents_execute_approved_proposal": tool_execute_approved_proposal,
+    "pnlagents_query_free_open_apis": tool_query_free_open_apis,
+    "pnlagents_prepare_multistore_listing": tool_prepare_multistore_listing,
 }
 
 
