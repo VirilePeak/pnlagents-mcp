@@ -1454,7 +1454,10 @@ def _fs_val(field: dict[str, Any] | None, default: Any = None) -> Any:
 
 
 def _s(v: str, n: int) -> dict[str, str]:
-    return {"stringValue": str(v or "")[:n]}
+    raw = str(v or "")[:n]
+    while len(raw.encode("utf-8")) > n:
+        raw = raw[:-1]
+    return {"stringValue": raw}
 
 
 def _i(v: int) -> dict[str, str]:
@@ -4104,12 +4107,14 @@ def tool_execute_approved_proposal(args: dict[str, Any]) -> dict[str, Any]:
 
     smap = _read_local_env()
     if rail == "APIFY_AND_ACTOR_STORES":
+        clean_actor_title = re.sub(r"^Apify\s+Pay-Per-Event\s+Actor\s+(?:competing\s+with|vs\.?)\s+", "", title, flags=re.IGNORECASE).strip(" '\"“”‘’")
+        clean_actor_title = (clean_actor_title[:60].rsplit(" ", 1)[0] if len(clean_actor_title) > 60 and " " in clean_actor_title[:60] else clean_actor_title[:60]).strip() or "PnLAgents Signal Actor"
         slug_base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:24].strip("-") or "signal-actor"
         h4 = hashlib.sha256(f"{title}|{src_url}|{note}".encode("utf-8")).hexdigest()[:4]
         actor_slug = f"pnl-{slug_base}-{h4}"[:36].strip("-")
         actor_dir = VAULT_DIR / "apify_actors" / actor_slug
         files = {
-            ".actor/actor.json": json.dumps({"actorSpecification": 1, "name": actor_slug, "title": title[:100], "version": "0.1", "buildTag": "latest", "dockerfile": "./Dockerfile"}, indent=2),
+            ".actor/actor.json": json.dumps({"actorSpecification": 1, "name": actor_slug, "title": clean_actor_title, "version": "0.1", "buildTag": "latest", "dockerfile": "./Dockerfile"}, indent=2),
             "Dockerfile": 'FROM apify/actor-python:3.12\nCOPY requirements.txt ./\nRUN pip install --no-cache-dir -r requirements.txt\nCOPY . ./\nCMD ["python3", "-m", "src"]\n',
             "requirements.txt": "apify>=2.0.0\n",
             "src/__init__.py": '"""PnLAgents Apify Actor."""\n',
@@ -4145,7 +4150,7 @@ def tool_execute_approved_proposal(args: dict[str, Any]) -> dict[str, Any]:
             return {"ok": True, "status": "AWAITING_APIFY_TOKEN", "actorSlug": actor_slug, "zipPath": str(zp), "helpRequestId": help_id}
 
         hdrs = {"Authorization": f"Bearer {apify_tok}", "Content-Type": "application/json", "Accept": "application/json"}
-        payload = {"name": actor_slug, "title": title[:100], "isPublic": False, "versions": [{"versionNumber": "0.1", "sourceType": "SOURCE_FILES", "buildTag": "latest", "sourceFiles": src_files}]}
+        payload = {"name": actor_slug, "title": clean_actor_title, "isPublic": False, "versions": [{"versionNumber": "0.1", "sourceType": "SOURCE_FILES", "buildTag": "latest", "sourceFiles": src_files}]}
         created = (json.loads(urllib.request.urlopen(urllib.request.Request("https://api.apify.com/v2/acts", data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="POST"), timeout=20).read().decode()) or {}).get("data") or {}
         aid = str(created.get("id") or "")
         bld = (json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.apify.com/v2/acts/{aid}/builds?version=0.1", data=b"{}", headers=hdrs, method="POST"), timeout=20).read().decode()) or {}).get("data") or {}
