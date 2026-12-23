@@ -31,6 +31,7 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  20. pnlagents_propose_money_idea       — Propose a new researched money-making idea to owner cockpit
  21. pnlagents_check_proposal_decisions — Read owner decisions on submitted strategy proposals
  22. pnlagents_sync_vault_credentials   — E2E RSA-2048-OAEP decrypt & wipe owner credential drops into local 0600 env
+ 23. pnlagents_refresh_vault_sessions   — Autonomous OAuth 2.0 refresh_token renewal, live API auth probe & re-auth escalation
 """
 
 from __future__ import annotations
@@ -49,13 +50,14 @@ import socket
 import ssl
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "2.1.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.2.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -1204,6 +1206,50 @@ TOOLS: list[dict[str, Any]] = [
                     "pattern": "^(atk_[0-9a-f]{32})?$",
                     "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
                 }
+            },
+        },
+    },
+    {
+        "name": "pnlagents_refresh_vault_sessions",
+        "title": "Autonomous OAuth Session Refresh & Watchdog",
+        "description": (
+            "Autonomously renew expiring OAuth 2.0 access tokens in ~/.pnlagents/credentials.env using "
+            "stored rolling refresh_token grants (grant_type=refresh_token, zero browser login needed), "
+            "optionally probe Gumroad/Etsy API session validity, and escalate revoked/expired tokens "
+            "to the owner cockpit via pnlagents_request_owner_help. Never reveals raw secret values."
+        ),
+        "annotations": {
+            "title": "Autonomous OAuth Session Refresh & Watchdog",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
+                "forceRefresh": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, forces an immediate refresh_token exchange for all stored OAuth sessions.",
+                },
+                "probeLiveApis": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "When true, runs non-destructive read-only auth probes against Gumroad/Etsy APIs.",
+                },
+                "autoEscalateOnLogout": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "When true, automatically opens an owner help request if any token was revoked (400/401/403).",
+                },
             },
         },
     },
@@ -3257,6 +3303,49 @@ def _upsert_local_env(env_key: str, val: str) -> None:
     os.chmod(VAULT_ENV_PATH, 0o600)
 
 
+META_SUFFIXES = ("_REFRESH", "_CLIENT_ID", "_TOKEN_URL", "_EXPIRES_AT")
+
+
+def _read_local_env() -> dict[str, str]:
+    if not VAULT_ENV_PATH.is_file():
+        return {}
+    out: dict[str, str] = {}
+    for raw_ln in VAULT_ENV_PATH.read_text(encoding="utf-8", errors="ignore").splitlines():
+        ln = raw_ln.strip()
+        if not ln or ln.startswith("#") or "=" not in ln:
+            continue
+        k, v = ln.split("=", 1)
+        key = k.strip().upper()
+        if not ENV_KEY_RE.fullmatch(key):
+            continue
+        val = v.strip()
+        if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+            val = val[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        elif len(val) >= 2 and val[0] == "'" and val[-1] == "'":
+            val = val[1:-1]
+        out[key] = val
+    return out
+
+
+def _persist_oauth_bundle_local(env_key: str, tok_data: dict[str, Any], client_id: str = "", token_url: str = "") -> None:
+    access_tok = str(tok_data.get("access_token") or "").strip()
+    if not access_tok:
+        raise ValueError("OAuth token exchange returned no access_token")
+    _upsert_local_env(env_key, access_tok)
+    if tok_data.get("refresh_token"):
+        _upsert_local_env(f"{env_key}_REFRESH", str(tok_data["refresh_token"]).strip())
+    if client_id:
+        _upsert_local_env(f"{env_key}_CLIENT_ID", str(client_id).strip())
+    if token_url and token_url in ALLOWED_OAUTH_TOKEN_URLS:
+        _upsert_local_env(f"{env_key}_TOKEN_URL", str(token_url).strip())
+    try:
+        exp_sec = int(tok_data.get("expires_in") or 0)
+    except (TypeError, ValueError):
+        exp_sec = 0
+    if exp_sec > 0:
+        _upsert_local_env(f"{env_key}_EXPIRES_AT", str(int(time.time()) + exp_sec))
+
+
 def tool_sync_vault_credentials(args: dict[str, Any]) -> dict[str, Any]:
     tok = resolve_ticket(str(args.get("ticket") or ""))
     if not tok:
@@ -3323,19 +3412,19 @@ def tool_sync_vault_credentials(args: dict[str, Any]) -> dict[str, Any]:
                 )
                 with urllib.request.urlopen(req, timeout=15) as r:
                     tok_data = json.loads(r.read().decode("utf-8", errors="ignore"))
-                access_tok = str(tok_data.get("access_token") or "")
-                if not access_tok:
-                    raise ValueError("OAuth token exchange returned no access_token")
-                _upsert_local_env(env_key, access_tok)
-                if tok_data.get("refresh_token"):
-                    _upsert_local_env(f"{env_key}_REFRESH", str(tok_data["refresh_token"]))
-                note = f"OAuth PKCE exchanged & saved locally ({env_key}); cloud wiped."
+                _persist_oauth_bundle_local(
+                    env_key,
+                    tok_data,
+                    client_id=str(payload.get("clientId") or ""),
+                    token_url=t_url,
+                )
+                note = f"OAuth PKCE active + Auto-Refresh (90d rolling) saved locally ({env_key}); cloud wiped."
             else:
                 sec = str(payload.get("secret") or "")
                 if not sec:
                     raise ValueError("Empty secret in decrypted drop")
                 _upsert_local_env(env_key, sec)
-                note = f"Saved locally ({env_key}, chmod 0600); cloud ciphertext wiped."
+                note = f"Permanent API Token saved locally ({env_key}, chmod 0600); cloud wiped."
 
             _http_json(
                 f"{REST_BASE}:commit",
@@ -3372,6 +3461,157 @@ def tool_sync_vault_credentials(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _probe_platform_auth_local(env_key: str, secrets_map: dict[str, str]) -> dict[str, Any]:
+    tok = str(secrets_map.get(env_key) or "").strip()
+    if not tok:
+        return {"ok": False, "platform": "Unknown", "envKey": env_key, "httpStatus": 0, "reauthRequired": True}
+    if "GUMROAD" in env_key:
+        req = urllib.request.Request(
+            "https://api.gumroad.com/v2/user",
+            headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                d = json.loads(r.read().decode("utf-8", errors="ignore"))
+                ok = bool(d.get("success"))
+                u = d.get("user") or {}
+                return {
+                    "ok": ok,
+                    "platform": "Gumroad",
+                    "envKey": env_key,
+                    "accountLabel": str(u.get("name") or u.get("email") or "verified")[:80] if ok else "",
+                    "reauthRequired": not ok,
+                }
+        except urllib.error.HTTPError as err:
+            return {"ok": False, "platform": "Gumroad", "envKey": env_key, "httpStatus": int(err.code), "reauthRequired": err.code in (401, 403)}
+        except Exception as exc:
+            return {"ok": False, "platform": "Gumroad", "envKey": env_key, "error": type(exc).__name__, "reauthRequired": False}
+    if "ETSY" in env_key:
+        cid = str(secrets_map.get(f"{env_key}_CLIENT_ID") or "").strip()
+        if cid and secrets_map.get(f"{env_key}_REFRESH"):
+            url = "https://api.etsy.com/v3/application/users/me"
+            hdrs = {"Authorization": f"Bearer {tok}", "x-api-key": cid, "Accept": "application/json"}
+        else:
+            url = "https://api.etsy.com/v3/application/openapi-ping"
+            hdrs = {"x-api-key": tok, "Accept": "application/json"}
+        req = urllib.request.Request(url, headers=hdrs, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                ok = 200 <= int(r.status) < 300
+                return {"ok": ok, "platform": "Etsy", "envKey": env_key, "accountLabel": "verified" if ok else "", "reauthRequired": False}
+        except urllib.error.HTTPError as err:
+            return {"ok": False, "platform": "Etsy", "envKey": env_key, "httpStatus": int(err.code), "reauthRequired": err.code in (401, 403)}
+        except Exception as exc:
+            return {"ok": False, "platform": "Etsy", "envKey": env_key, "error": type(exc).__name__, "reauthRequired": False}
+    return {"ok": True, "platform": "Custom", "envKey": env_key, "accountLabel": "stored_locally", "reauthRequired": False}
+
+
+def tool_refresh_vault_sessions(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    force_refresh = bool(args.get("forceRefresh", False))
+    probe_live = bool(args.get("probeLiveApis", True))
+    auto_escalate = bool(args.get("autoEscalateOnLogout", True))
+
+    secrets_map = _read_local_env()
+    refreshed: list[str] = []
+    healthy_oauth: list[str] = []
+    static_keys: list[str] = []
+    reauth_required: list[dict[str, Any]] = []
+    transient_errors: list[str] = []
+    now_ts = int(time.time())
+    oauth_bases: set[str] = set()
+
+    for k in sorted(secrets_map.keys()):
+        if not k.endswith("_REFRESH"):
+            continue
+        base = k[: -len("_REFRESH")]
+        if not base or any(base.endswith(sfx) for sfx in META_SUFFIXES):
+            continue
+        oauth_bases.add(base)
+        rtok = secrets_map.get(k, "")
+        cid = secrets_map.get(f"{base}_CLIENT_ID", "")
+        t_url = secrets_map.get(f"{base}_TOKEN_URL", "")
+        if not (rtok and cid and t_url in ALLOWED_OAUTH_TOKEN_URLS):
+            static_keys.append(base)
+            continue
+        try:
+            exp_at = int(secrets_map.get(f"{base}_EXPIRES_AT") or 0)
+        except (TypeError, ValueError):
+            exp_at = 0
+        if not (force_refresh or exp_at <= 0 or now_ts >= (exp_at - 900)):
+            healthy_oauth.append(base)
+            continue
+        try:
+            body = urllib.parse.urlencode({"grant_type": "refresh_token", "client_id": cid, "refresh_token": rtok}).encode("utf-8")
+            req = urllib.request.Request(
+                t_url,
+                data=body,
+                headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "User-Agent": "PnLAgents-VaultOAuth/2.2"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=15) as r:
+                tok_data = json.loads(r.read().decode("utf-8", errors="ignore"))
+            _persist_oauth_bundle_local(base, tok_data, client_id=cid, token_url=t_url)
+            refreshed.append(base)
+        except urllib.error.HTTPError as err:
+            if err.code in (400, 401, 403):
+                reauth_required.append({"envKey": base, "httpStatus": int(err.code), "reason": "oauth_refresh_rejected"})
+            else:
+                transient_errors.append(f"{base}: HTTP {int(err.code)}")
+        except Exception as exc:
+            transient_errors.append(f"{base}: {type(exc).__name__}")
+
+    for k in sorted(secrets_map.keys()):
+        if any(k.endswith(sfx) for sfx in META_SUFFIXES) or k in oauth_bases:
+            continue
+        static_keys.append(k)
+    static_keys = sorted(set(static_keys))
+
+    live_probes: list[dict[str, Any]] = []
+    if probe_live:
+        updated_map = _read_local_env()
+        for k in sorted(oauth_bases | set(static_keys)):
+            if "GUMROAD" in k or "ETSY" in k:
+                pr = _probe_platform_auth_local(k, updated_map)
+                live_probes.append(pr)
+                if pr.get("reauthRequired") and not any(x.get("envKey") == k for x in reauth_required):
+                    reauth_required.append({"envKey": k, "httpStatus": int(pr.get("httpStatus") or 401), "reason": "live_probe_unauthorized"})
+
+    escalated_ids: list[str] = []
+    if auto_escalate and tok and reauth_required:
+        for item in reauth_required:
+            ek = str(item.get("envKey") or "")
+            plat = "Etsy" if "ETSY" in ek else ("Gumroad" if "GUMROAD" in ek else "Platform")
+            h_res = tool_request_owner_help(
+                {
+                    "ticket": tok,
+                    "blockerType": "KYC_OR_2FA",
+                    "targetPlatform": plat,
+                    "actionTitle": f"Token für {plat} ({ek}) abgelaufen/widerrufen — 1-Klick Re-Auth nötig",
+                    "contextMessage": (
+                        f"Der autonome OAuth-Refresh / API-Auth-Check für {ek} schlug fehl "
+                        f"(HTTP {item.get('httpStatus', 401)}). Bitte einmalig neu verbinden."
+                    ),
+                    "urgency": "HIGH",
+                }
+            )
+            if h_res.get("ok") and h_res.get("helpRequestId"):
+                escalated_ids.append(str(h_res["helpRequestId"]))
+
+    return {
+        "ok": True,
+        "credentialsEnvPath": str(VAULT_ENV_PATH),
+        "refreshed": refreshed,
+        "healthyOAuth": healthy_oauth,
+        "staticKeys": static_keys,
+        "liveProbes": live_probes,
+        "reauthRequired": reauth_required,
+        "escalatedHelpIds": escalated_ids,
+        "transientErrors": transient_errors,
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -3395,6 +3635,7 @@ TOOL_DISPATCH = {
     "pnlagents_propose_money_idea": tool_propose_money_idea,
     "pnlagents_check_proposal_decisions": tool_check_proposal_decisions,
     "pnlagents_sync_vault_credentials": tool_sync_vault_credentials,
+    "pnlagents_refresh_vault_sessions": tool_refresh_vault_sessions,
 }
 
 
