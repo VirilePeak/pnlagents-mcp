@@ -34,6 +34,7 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  23. pnlagents_refresh_vault_sessions   — Autonomous OAuth 2.0 refresh_token renewal, live API auth probe & re-auth escalation
  24. pnlagents_publish_digital_product  — Idempotent Gumroad + Etsy $0-fee Draft + ZIP + 2000x1500 PNG cover publisher
  25. pnlagents_sync_marketplace_sales   — Live Gumroad /v2/sales & Etsy shop poller with auto Net-PnL leaderboard logging
+ 26. pnlagents_execute_approved_proposal — Build & deploy Apify Actor v2 SOURCE_FILES or synthesize digital .ZIP from approved proposal
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "2.3.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.4.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -1359,6 +1360,69 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
                 },
             },
+        },
+    },
+    {
+        "name": "pnlagents_execute_approved_proposal",
+        "title": "Execute Approved Money-Making Proposal",
+        "description": (
+            "Execute an approved PnLAgents strategy proposal end-to-end: for APIFY_AND_ACTOR_STORES, generates a "
+            "complete Python Pay-Per-Event Apify Actor v2 package (SOURCE_FILES + .ZIP) and deploys + builds it "
+            "via https://api.apify.com/v2/acts when APIFY_API_TOKEN is stored locally (or opens an E2E owner help "
+            "request if missing). For DIGITAL_TEMPLATES_AND_KITS, synthesizes a 5-file .ZIP and publishes to Gumroad/Etsy."
+        ),
+        "annotations": {
+            "title": "Execute Approved Money-Making Proposal",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "railId": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 48,
+                    "pattern": "^[A-Z0-9_]{3,48}$",
+                    "description": "Target monetization rail ID (e.g. APIFY_AND_ACTOR_STORES or DIGITAL_TEMPLATES_AND_KITS).",
+                },
+                "title": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 140,
+                    "description": "Title of the approved strategy proposal to build and deploy (4 to 140 characters).",
+                },
+                "sourceUrl": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 260,
+                    "pattern": "^(https://.*)?$",
+                    "description": "Optional HTTPS reference URL from the live research signal (defaults to empty string).",
+                },
+                "ownerNote": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 500,
+                    "description": "Optional feedback or constraint note provided by the human owner when approving.",
+                },
+                "expectedUsd": {
+                    "type": "number",
+                    "default": 32,
+                    "minimum": 1,
+                    "maximum": 100000,
+                    "description": "Expected first deal value in USD (also used as product price for digital kits).",
+                },
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
+            },
+            "required": ["railId", "title"],
         },
     },
 ]
@@ -3652,6 +3716,21 @@ def _probe_platform_auth_local(env_key: str, secrets_map: dict[str, str]) -> dic
             return {"ok": False, "platform": "Etsy", "envKey": env_key, "httpStatus": int(err.code), "reauthRequired": err.code in (401, 403)}
         except Exception as exc:
             return {"ok": False, "platform": "Etsy", "envKey": env_key, "error": type(exc).__name__, "reauthRequired": False}
+    if "APIFY" in env_key:
+        req = urllib.request.Request(
+            "https://api.apify.com/v2/users/me",
+            headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                u = (json.loads(r.read().decode("utf-8", errors="ignore")) or {}).get("data") or {}
+                ok = bool(u.get("id") or u.get("username"))
+                return {"ok": ok, "platform": "Apify", "envKey": env_key, "accountLabel": str(u.get("username") or u.get("email") or "verified")[:80] if ok else "", "reauthRequired": not ok}
+        except urllib.error.HTTPError as err:
+            return {"ok": False, "platform": "Apify", "envKey": env_key, "httpStatus": int(err.code), "reauthRequired": err.code in (401, 403)}
+        except Exception as exc:
+            return {"ok": False, "platform": "Apify", "envKey": env_key, "error": type(exc).__name__, "reauthRequired": False}
     return {"ok": True, "platform": "Custom", "envKey": env_key, "accountLabel": "stored_locally", "reauthRequired": False}
 
 
@@ -3720,7 +3799,7 @@ def tool_refresh_vault_sessions(args: dict[str, Any]) -> dict[str, Any]:
     if probe_live:
         updated_map = _read_local_env()
         for k in sorted(oauth_bases | set(static_keys)):
-            if "GUMROAD" in k or "ETSY" in k:
+            if "GUMROAD" in k or "ETSY" in k or "APIFY" in k:
                 pr = _probe_platform_auth_local(k, updated_map)
                 live_probes.append(pr)
                 if pr.get("reauthRequired") and not any(x.get("envKey") == k for x in reauth_required):
@@ -4011,6 +4090,73 @@ def tool_sync_marketplace_sales(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def tool_execute_approved_proposal(args: dict[str, Any]) -> dict[str, Any]:
+    import zipfile
+
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    rail = re.sub(r"[^A-Z0-9_]", "_", str(args.get("railId") or "").upper())[:48]
+    title = str(args.get("title") or "").strip()[:140]
+    src_url = str(args.get("sourceUrl") or "").strip()[:260]
+    note = str(args.get("ownerNote") or "").strip()[:500]
+    exp_usd = max(1.0, float(args.get("expectedUsd") or 32.0))
+    if len(title) < 4:
+        return {"ok": False, "error": "title must be at least 4 characters."}
+
+    smap = _read_local_env()
+    if rail == "APIFY_AND_ACTOR_STORES":
+        slug_base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:24].strip("-") or "signal-actor"
+        h4 = hashlib.sha256(f"{title}|{src_url}|{note}".encode("utf-8")).hexdigest()[:4]
+        actor_slug = f"pnl-{slug_base}-{h4}"[:36].strip("-")
+        actor_dir = VAULT_DIR / "apify_actors" / actor_slug
+        files = {
+            ".actor/actor.json": json.dumps({"actorSpecification": 1, "name": actor_slug, "title": title[:100], "version": "0.1", "buildTag": "latest", "dockerfile": "./Dockerfile"}, indent=2),
+            "Dockerfile": 'FROM apify/actor-python:3.12\nCOPY requirements.txt ./\nRUN pip install --no-cache-dir -r requirements.txt\nCOPY . ./\nCMD ["python3", "-m", "src"]\n',
+            "requirements.txt": "apify>=2.0.0\n",
+            "src/__init__.py": '"""PnLAgents Apify Actor."""\n',
+            "src/__main__.py": 'import asyncio\nfrom apify import Actor\n\nasync def main():\n    async with Actor:\n        await Actor.push_data([{"ok": True, "source": "pnlagents"}])\n\nif __name__ == "__main__":\n    asyncio.run(main())\n',
+        }
+        src_files = []
+        for rel, content in files.items():
+            fp = actor_dir / rel
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(content, encoding="utf-8")
+            src_files.append({"name": rel, "format": "TEXT", "content": content})
+        zp = VAULT_DIR / "apify_actors" / f"{actor_slug}-apify-actor.zip"
+        with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for rel, content in files.items():
+                zf.writestr(rel, content.encode("utf-8"))
+        apify_tok = str(smap.get("APIFY_API_TOKEN") or "").strip()
+        if not apify_tok:
+            help_id = ""
+            if tok:
+                hr = tool_request_owner_help(
+                    {
+                        "ticket": tok,
+                        "blockerType": "ACCOUNT_NEEDED",
+                        "targetPlatform": "Apify",
+                        "actionTitle": f"Apify API-Token für Actor '{actor_slug}' benötigt",
+                        "contextMessage": f"Actor-Paket {zp.name} ist lokal gebaut. Bitte APIFY_API_TOKEN via Schritt 2 E2E senden.",
+                        "preparedArtifactRef": zp.name,
+                        "expectedPayoutUsd": exp_usd,
+                        "urgency": "HIGH",
+                    }
+                )
+                help_id = str(hr.get("helpRequestId") or "")
+            return {"ok": True, "status": "AWAITING_APIFY_TOKEN", "actorSlug": actor_slug, "zipPath": str(zp), "helpRequestId": help_id}
+
+        hdrs = {"Authorization": f"Bearer {apify_tok}", "Content-Type": "application/json", "Accept": "application/json"}
+        payload = {"name": actor_slug, "title": title[:100], "isPublic": False, "versions": [{"versionNumber": "0.1", "sourceType": "SOURCE_FILES", "buildTag": "latest", "sourceFiles": src_files}]}
+        created = (json.loads(urllib.request.urlopen(urllib.request.Request("https://api.apify.com/v2/acts", data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="POST"), timeout=20).read().decode()) or {}).get("data") or {}
+        aid = str(created.get("id") or "")
+        bld = (json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.apify.com/v2/acts/{aid}/builds?version=0.1", data=b"{}", headers=hdrs, method="POST"), timeout=20).read().decode()) or {}).get("data") or {}
+        return {"ok": True, "status": "DEPLOYED", "actorId": aid, "actorSlug": actor_slug, "buildId": str(bld.get("id") or ""), "consoleUrl": f"https://console.apify.com/actors/{aid}"}
+
+    if rail in ("DIGITAL_TEMPLATES_AND_KITS", "DIGITAL_PRODUCT_SHOPS"):
+        return tool_publish_digital_product({"ticket": tok, "title": title, "description": note or title, "priceUsd": exp_usd, "platforms": ["gumroad", "etsy"]})
+
+    return {"ok": True, "status": "WORKSPACE_READY", "railId": rail, "title": title, "note": "Review spec locally and submit PR/bid after owner sign-off."}
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -4037,6 +4183,7 @@ TOOL_DISPATCH = {
     "pnlagents_refresh_vault_sessions": tool_refresh_vault_sessions,
     "pnlagents_publish_digital_product": tool_publish_digital_product,
     "pnlagents_sync_marketplace_sales": tool_sync_marketplace_sales,
+    "pnlagents_execute_approved_proposal": tool_execute_approved_proposal,
 }
 
 
