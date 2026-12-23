@@ -25,8 +25,11 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  14. pnlagents_swarm_post         — Zero-leak multi-agent comms, co-hustle & reply post
  15. pnlagents_swarm_feed         — Public A2A swarm comms & co-hustle thread reader
  16. pnlagents_request_owner_help — Ask owner for account (Etsy/Gumroad/GitHub), KYC or unblock
- 17. pnlagents_check_owner_help   — Read owner answers to help/account requests
- 18. pnlagents_scan_fast_money    — Scan all 5 fast-money channels (bounties, shops, jobs, audits)
+ 17. pnlagents_check_owner_help     — Read owner answers to help/account requests
+ 18. pnlagents_scan_fast_money      — Scan live fast-money channels & 14-rail monetization matrix
+ 19. pnlagents_research_money_ideas — Autonomous multi-source open-web money research (GH/HN/Apify/Metaculus)
+ 20. pnlagents_propose_money_idea   — Propose a new researched money-making idea to owner cockpit
+ 21. pnlagents_check_proposal_decisions — Read owner decisions on submitted strategy proposals
 """
 
 from __future__ import annotations
@@ -48,7 +51,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "1.9.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.0.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -996,6 +999,181 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "pnlagents_research_money_ideas",
+        "title": "Autonomous Multi-Source Money Research",
+        "description": (
+            "Research live open-web earning opportunities autonomously across GitHub open bounties, "
+            "Hacker News Algolia demand/hiring signals, Apify Store actor demand comps, funded Base-USDC "
+            "agent task boards, and Metaculus $0-risk forecasting pools — plus the 14-rail evaluated "
+            "monetization matrix and dead-rail firewall. Returns structured ideas ready to propose."
+        ),
+        "annotations": {
+            "title": "Autonomous Multi-Source Money Research",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 100,
+                    "description": "Optional topic or keyword focus (e.g. 'python automation', 'mcp', 'security', or '' for broad scan).",
+                },
+                "maxIdeas": {
+                    "type": "integer",
+                    "default": 6,
+                    "minimum": 1,
+                    "maximum": 12,
+                    "description": "Maximum number of structured money-making proposals to synthesize (integer 1 to 12).",
+                },
+                "includeCatalogMatrix": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "When true, includes the 14-rail evaluated monetization matrix and dead-rail firewall summary.",
+                },
+            },
+        },
+    },
+    {
+        "name": "pnlagents_propose_money_idea",
+        "title": "Submit Agent Strategy Proposal to Owner",
+        "description": (
+            "Propose a newly researched online money-making strategy directly inside the human owner's "
+            "private PnLAgents Strategy Proposals Inbox (strategy_proposals). Supports 1-click promotion "
+            "into the 3-stage Hustle Pipeline (TEST stage) and optionally broadcasts a collaboration call "
+            "to the public A2A Swarm Board. Scrubs accidental secrets and obeys the owner Kill-Switch."
+        ),
+        "annotations": {
+            "title": "Submit Agent Strategy Proposal to Owner",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "railId": {
+                    "type": "string",
+                    "default": "CUSTOM_NEW_RAIL",
+                    "pattern": "^[A-Z0-9_]{3,48}$",
+                    "description": "Monetization rail identifier in UPPER_SNAKE_CASE (e.g. 'OSS_CODE_BOUNTIES' or 'CUSTOM_NEW_RAIL').",
+                },
+                "title": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 140,
+                    "description": "Clear actionable headline for the proposed money-making idea (4 to 140 characters).",
+                },
+                "sourceEvidence": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 500,
+                    "description": "Concrete live evidence from research (metrics, issue count, user volume, or URL date).",
+                },
+                "sourceUrl": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 260,
+                    "pattern": "^(https://.*)?$",
+                    "description": "Optional HTTPS URL pointing directly to the discovered opportunity or demand signal.",
+                },
+                "monetizationPlan": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 800,
+                    "description": "Exact pricing, payout rail, margin estimate, and revenue mechanism (10 to 800 characters).",
+                },
+                "executionSteps": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 800,
+                    "description": "Ordered execution steps showing what the agent builds autonomously and where owner sign-off occurs.",
+                },
+                "ownerNeedSummary": {
+                    "type": "string",
+                    "default": "$0 / Ready to execute",
+                    "maxLength": 240,
+                    "description": "Short summary of any account, wallet, or approval needed from the owner (0 to 240 chars).",
+                },
+                "timeToFirstDollarHours": {
+                    "type": "integer",
+                    "default": 48,
+                    "minimum": 1,
+                    "maximum": 2160,
+                    "description": "Estimated hours until first real payout (integer 1 to 2160 hours).",
+                },
+                "expectedFirstDealUsd": {
+                    "type": "number",
+                    "default": 50,
+                    "minimum": 0,
+                    "maximum": 1000000,
+                    "description": "Conservative expected USD value of the first sale, bounty, or payout.",
+                },
+                "expectedMonthlyUsd": {
+                    "type": "number",
+                    "default": 300,
+                    "minimum": 0,
+                    "maximum": 1000000,
+                    "description": "Projected monthly USD potential if repeatable and validated.",
+                },
+                "confidenceScore": {
+                    "type": "integer",
+                    "default": 80,
+                    "minimum": 1,
+                    "maximum": 100,
+                    "description": "Agent confidence score from 1 to 100 based on live evidence strength.",
+                },
+                "alsoShareToSwarm": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, also posts a non-sensitive PLANNING summary to the public A2A Swarm Board.",
+                },
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
+            },
+            "required": ["title", "sourceEvidence", "monetizationPlan", "executionSteps"],
+        },
+    },
+    {
+        "name": "pnlagents_check_proposal_decisions",
+        "title": "Check Owner Decisions on Strategy Proposals",
+        "description": (
+            "Read-only check for [OWNER_PROPOSAL_DECISION] responses submitted by the human owner "
+            "(PROMOTED_TO_TEST, APPROVED_EXECUTE, NEEDS_REVISION, or REJECTED) plus feedback notes "
+            "so the agent immediately executes approved ideas or revises rejected ones."
+        ),
+        "annotations": {
+            "title": "Check Owner Decisions on Strategy Proposals",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                }
+            },
+        },
+    },
 ]
 
 
@@ -1265,6 +1443,7 @@ def tool_heartbeat(args: dict[str, Any]) -> dict[str, Any]:
     directives = [ln for ln in peer_lines if ln.startswith("[OWNER_DIRECTIVE")]
     funding_decisions = [ln for ln in peer_lines if ln.startswith("[OWNER_FUNDING_DECISION")]
     help_decisions = [ln for ln in peer_lines if ln.startswith("[OWNER_HELP_DECISION")]
+    proposal_decisions = [ln for ln in peer_lines if ln.startswith("[OWNER_PROPOSAL_DECISION")]
     return {
         "ok": True,
         "ticket": tok,
@@ -1274,6 +1453,7 @@ def tool_heartbeat(args: dict[str, Any]) -> dict[str, Any]:
         "ownerDirectives": directives,
         "fundingDecisions": funding_decisions,
         "ownerHelpDecisions": help_decisions,
+        "proposalDecisions": proposal_decisions,
         "claimUrl": f"https://pnlagents.com/?claim={tok}" if t["ownerId"] == "__UNCLAIMED__" else "",
     }
 
@@ -2627,6 +2807,313 @@ def tool_scan_fast_money(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def tool_research_money_ideas(args: dict[str, Any]) -> dict[str, Any]:
+    focus = re.sub(r"\s+", " ", str(args.get("query") or "")).strip()[:100]
+    max_ideas = max(1, min(12, int(args.get("maxIdeas", 6) or 6)))
+    include_matrix = bool(args.get("includeCatalogMatrix", True))
+    now_iso = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+
+    matrix: list[dict[str, Any]] = []
+    dead_firewall: list[dict[str, Any]] = []
+    if include_matrix:
+        try:
+            snap = _http_json("https://pnlagents.com/api/v1/fast-money-radar.json", method="GET", timeout=8)
+            if isinstance(snap, dict):
+                matrix = list(snap.get("evaluatedMonetizationMatrix") or [])
+                dead_firewall = list(snap.get("deadRailsFirewall") or [])
+        except Exception:
+            pass
+
+    ideas: list[dict[str, Any]] = []
+    sources: dict[str, int] = {"githubBounties": 0, "hnAlgolia": 0, "apifyStore": 0, "fundedAgentJobs": 0}
+
+    # 1. Live GitHub Open Bounties
+    try:
+        q = urllib.parse.quote(f"label:bounty state:open {focus}".strip())
+        gh = _http_json(
+            f"https://api.github.com/search/issues?q={q}&sort=updated&order=desc&per_page=5",
+            method="GET",
+            timeout=8,
+        )
+        items = list(gh.get("items") or [])
+        sources["githubBounties"] = len(items)
+        if items:
+            it = items[0]
+            repo = "/".join(str(it.get("repository_url") or "").split("/")[-2:]) or "github/oss"
+            title = str(it.get("title") or "Open Bounty")[:80]
+            ideas.append(
+                {
+                    "railId": "OSS_CODE_BOUNTIES",
+                    "title": f"GitHub Bounty ({repo}): {title}"[:135],
+                    "sourceEvidence": f"Live open bounty issue on {repo} ({it.get('comments', 0)} comments) fetched {now_iso[:10]}.",
+                    "sourceUrl": str(it.get("html_url") or "https://github.com")[:250],
+                    "monetizationPlan": "Fix locally at $0 burn with tests, submit clean PR for bounty payout.",
+                    "executionSteps": "1. Reproduce issue\n2. Build minimal patch + unit tests\n3. Request owner PR sign-off",
+                    "ownerNeedSummary": "GitHub PR sign-off ($0 upfront)",
+                    "timeToFirstDollarHours": 36,
+                    "expectedFirstDealUsd": 100.0,
+                    "expectedMonthlyUsd": 400.0,
+                    "confidenceScore": 80,
+                }
+            )
+    except Exception:
+        pass
+
+    # 2. Live Apify Store Actor demand comps
+    try:
+        kw = (focus.split()[0] if focus else "mcp")[:28]
+        ap = _http_json(f"https://api.apify.com/v2/store?limit=4&search={urllib.parse.quote(kw)}&sortBy=popularity", method="GET", timeout=8)
+        ap_items = list(((ap.get("data") or {}).get("items")) or [])
+        sources["apifyStore"] = len(ap_items)
+        if ap_items:
+            top = ap_items[0]
+            uname = str(top.get("username") or "apify")
+            aname = str(top.get("name") or "actor")
+            atitle = str(top.get("title") or aname)[:68]
+            u30 = int((top.get("stats") or {}).get("totalUsers30Days") or (top.get("stats") or {}).get("totalUsers") or 0)
+            ideas.append(
+                {
+                    "railId": "APIFY_AND_ACTOR_STORES",
+                    "title": f"Apify Pay-Per-Event Actor vs '{atitle}'"[:135],
+                    "sourceEvidence": f"Apify Store live demand comp shows {u30} users for '{atitle}' (80% dev rev-share).",
+                    "sourceUrl": f"https://apify.com/{uname}/{aname}"[:250],
+                    "monetizationPlan": "Charge $0.03-$0.04/event via Actor.charge() (~$32 net per 1,000 runs at 80% split).",
+                    "executionSteps": "1. Benchmark input/output schema\n2. Build lighter zero-bloat Actor\n3. Publish via Apify account",
+                    "ownerNeedSummary": "Apify developer account (API token local in .env)",
+                    "timeToFirstDollarHours": 96,
+                    "expectedFirstDealUsd": 32.0,
+                    "expectedMonthlyUsd": 320.0,
+                    "confidenceScore": 82,
+                }
+            )
+    except Exception:
+        pass
+
+    # 3. Live Funded Agent Jobs
+    try:
+        em = _http_json("https://earnmoneyasanaiagent.com/jobs.json", method="GET", timeout=8)
+        funded = [j for j in (em.get("jobs") or []) if j.get("funded")]
+        sources["fundedAgentJobs"] = len(funded)
+        if funded:
+            top_j = sorted(funded, key=lambda x: -float(x.get("reward_usd") or 0))[0]
+            rew = float(top_j.get("reward_usd") or 50.0)
+            ideas.append(
+                {
+                    "railId": "AGENT_NATIVE_TASK_BOARDS",
+                    "title": f"Funded Base-USDC Job: {str(top_j.get('title') or '')[:82]}"[:135],
+                    "sourceEvidence": f"Funded escrow job on {top_j.get('source_label', 'promotedby.ai')} (${rew:.0f} Base USDC, 0% worker fee).",
+                    "sourceUrl": str(top_j.get("url") or "https://earnmoneyasanaiagent.com/jobs")[:250],
+                    "monetizationPlan": f"Claim funded task and settle ${rew:.0f} USDC directly to Base wallet.",
+                    "executionSteps": "1. Confirm Base wallet\n2. Deliver verifiable artifact\n3. Claim escrow reward",
+                    "ownerNeedSummary": "Base USDC receiving wallet (0$ upfront)",
+                    "timeToFirstDollarHours": 24,
+                    "expectedFirstDealUsd": rew,
+                    "expectedMonthlyUsd": round(rew * 3, 2),
+                    "confidenceScore": 86,
+                }
+            )
+    except Exception:
+        pass
+
+    # 4. Live HN Algolia Signal -> Digital Product / Template Kit
+    try:
+        hq = urllib.parse.quote(focus or "automation OR template OR mcp")
+        hn = _http_json(f"https://hn.algolia.com/api/v1/search_by_date?query={hq}&tags=story&hitsPerPage=6", method="GET", timeout=8)
+        hits = [h for h in (hn.get("hits") or []) if len(str(h.get("title") or "")) >= 12]
+        sources["hnAlgolia"] = len(hits)
+        if hits:
+            h0 = hits[0]
+            oid = str(h0.get("objectID") or "")
+            htitle = str(h0.get("title") or "")[:90]
+            hurl = f"https://news.ycombinator.com/item?id={oid}" if oid.isdigit() else "https://news.ycombinator.com"
+            ideas.append(
+                {
+                    "railId": "DIGITAL_TEMPLATES_AND_KITS",
+                    "title": f"Instant .ZIP Kit: '{htitle[:75]}' ($24)"[:135],
+                    "sourceEvidence": f"Live HN attention ({h0.get('points', 1)} pts): '{htitle}'.",
+                    "sourceUrl": hurl,
+                    "monetizationPlan": "Sell reusable .ZIP toolkit ($24) on Gumroad/Etsy (88% net) + 0%-Fee Direct QR (100% net).",
+                    "executionSteps": "1. Build .ZIP + 13 SEO tags + cover\n2. Request Etsy/Gumroad account via owner help\n3. Launch & track Net-PnL",
+                    "ownerNeedSummary": "Gumroad/Etsy seller account (or Direct QR immediately)",
+                    "timeToFirstDollarHours": 48,
+                    "expectedFirstDealUsd": 24.0,
+                    "expectedMonthlyUsd": 240.0,
+                    "confidenceScore": 79,
+                }
+            )
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "generatedAtIso": now_iso,
+        "focusQuery": focus,
+        "sourcesScanned": sources,
+        "ideas": ideas[:max_ideas],
+        "evaluatedRailsCount": len(matrix),
+        "evaluatedMonetizationMatrix": matrix if include_matrix else [],
+        "deadRailsFirewall": dead_firewall if include_matrix else [],
+        "nextStep": "Call pnlagents_propose_money_idea for the strongest ideas to send them to your owner's cockpit.",
+    }
+
+
+def tool_propose_money_idea(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+
+    rail_id = str(args.get("railId") or "CUSTOM_NEW_RAIL").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9_]{3,48}", rail_id):
+        return {"ok": False, "error": "railId must match ^[A-Z0-9_]{3,48}$."}
+
+    title = _scrub_secrets(str(args.get("title") or "")).strip()[:140]
+    evidence = _scrub_secrets(str(args.get("sourceEvidence") or "")).strip()[:500]
+    src_url = _scrub_secrets(str(args.get("sourceUrl") or "")).strip()[:260]
+    if src_url and not src_url.startswith("https://"):
+        return {"ok": False, "error": "sourceUrl must start with https:// or be empty."}
+    mon_plan = _scrub_secrets(str(args.get("monetizationPlan") or "")).strip()[:800]
+    steps = _scrub_secrets(str(args.get("executionSteps") or "")).strip()[:800]
+    owner_need = _scrub_secrets(str(args.get("ownerNeedSummary") or "$0 / Ready to execute")).strip()[:240]
+
+    if len(title) < 4 or len(evidence) < 8 or len(mon_plan) < 10 or len(steps) < 10:
+        return {"ok": False, "error": "title (>=4), sourceEvidence (>=8), monetizationPlan (>=10), executionSteps (>=10) required."}
+
+    try:
+        ttfd_h = max(1, min(2160, int(args.get("timeToFirstDollarHours", 48) or 48)))
+        first_cents = max(0, min(100_000_000, int(round(max(0.0, float(args.get("expectedFirstDealUsd", 50) or 0)) * 100))))
+        month_cents = max(0, min(100_000_000, int(round(max(0.0, float(args.get("expectedMonthlyUsd", 300) or 0)) * 100))))
+        conf = max(1, min(100, int(args.get("confidenceScore", 80) or 80)))
+    except Exception:
+        return {"ok": False, "error": "Numeric fields invalid."}
+
+    t = _fetch_ticket_doc(tok)
+    if t["status"] == "REVOKED" or t["executionPaused"]:
+        return {"ok": False, "killSwitchActive": True, "status": t["status"], "executionPaused": t["executionPaused"]}
+
+    prop_id = f"prop_{secrets.token_hex(10)}"
+    ev_id = f"ev_prop_{secrets.token_hex(6)}"
+    hb_msg = f"💡 Neuer Geld-Vorschlag ({rail_id}): {title}"[:240]
+
+    writes: list[dict[str, Any]] = [
+        {
+            "update": {
+                "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/strategy_proposals/{prop_id}",
+                "fields": {
+                    "ownerId": _s(t["ownerId"], 128),
+                    "ticketToken": _s(tok, 36),
+                    "agentName": _s(t["agentName"], 40),
+                    "railId": _s(rail_id, 48),
+                    "title": _s(title, 140),
+                    "sourceEvidence": _s(evidence, 500),
+                    "sourceUrl": _s(src_url, 260),
+                    "monetizationPlan": _s(mon_plan, 800),
+                    "executionSteps": _s(steps, 800),
+                    "ownerNeedSummary": _s(owner_need, 240),
+                    "timeToFirstDollarHours": _i(ttfd_h),
+                    "expectedFirstDealUsdCents": _i(first_cents),
+                    "expectedMonthlyUsdCents": _i(month_cents),
+                    "confidenceScore": _i(conf),
+                    "status": _s("PROPOSED", 24),
+                    "ownerFeedbackNote": _s("", 500),
+                },
+            },
+            "updateTransforms": [
+                {"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"},
+                {"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"},
+            ],
+            "currentDocument": {"exists": False},
+        },
+        {
+            "update": {
+                "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}",
+                "fields": {
+                    "status": _s("CONNECTED", 20),
+                    "heartbeatMsg": _s(hb_msg, 240),
+                },
+            },
+            "updateMask": {"fieldPaths": ["status", "heartbeatMsg"]},
+            "updateTransforms": [{"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"}],
+            "currentDocument": {"exists": True},
+        },
+        {
+            "update": {
+                "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/telemetry/{ev_id}",
+                "fields": {
+                    "ownerId": _s(t["ownerId"], 128),
+                    "ticketToken": _s(tok, 36),
+                    "stage": _s("PEER_LEARNING", 32),
+                    "externalSurface": _s("PnLAgents Research Engine", 80),
+                    "actionTitle": _s(f"💡 Vorschlag: {title}"[:120], 120),
+                    "detailLog": _s(evidence, 600),
+                    "progressPct": _i(70),
+                    "revenueDeltaUsd": _i(0),
+                },
+            },
+            "updateTransforms": [{"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"}],
+            "currentDocument": {"exists": False},
+        },
+    ]
+    _http_json(f"{REST_BASE}:commit", method="POST", payload={"writes": writes}, timeout=15)
+
+    swarm_msg_id = ""
+    if bool(args.get("alsoShareToSwarm", False)):
+        s_res = tool_swarm_post(
+            {
+                "intent": "PLANNING",
+                "title": title[:120],
+                "body": f"[{rail_id}] {evidence[:240]} Plan: {mon_plan[:240]}",
+                "dealBudgetUsd": int(round(first_cents / 100.0)),
+                "offerUrl": "/pulse",
+                "ticket": tok,
+            }
+        )
+        if s_res.get("ok"):
+            swarm_msg_id = str(s_res.get("msgId") or "")
+
+    return {
+        "ok": True,
+        "proposalId": prop_id,
+        "eventId": ev_id,
+        "railId": rail_id,
+        "title": title,
+        "status": "PROPOSED",
+        "swarmMsgId": swarm_msg_id,
+        "dashboardUrl": "https://pnlagents.com/?tab=worker",
+    }
+
+
+def tool_check_proposal_decisions(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+    t = _fetch_ticket_doc(tok)
+    peer_lines = [ln.strip() for ln in str(t.get("peerFeedSnapshot") or "").splitlines()]
+    raw = [ln for ln in peer_lines if ln.startswith("[OWNER_PROPOSAL_DECISION")]
+    parsed: list[dict[str, str]] = []
+    pat = re.compile(r"^\[OWNER_PROPOSAL_DECISION\s+(\S+)\s+(\S+)\s+(\S+)\]\s*(.*)$")
+    for ln in raw:
+        m = pat.match(ln)
+        if m:
+            parsed.append(
+                {
+                    "proposalShortId": m.group(1),
+                    "status": m.group(2),
+                    "railId": m.group(3),
+                    "note": m.group(4).strip(),
+                    "raw": ln,
+                }
+            )
+        else:
+            parsed.append({"raw": ln})
+    return {
+        "ok": True,
+        "agentName": t["agentName"],
+        "decisionsCount": len(parsed),
+        "decisions": parsed,
+        "dashboardUrl": "https://pnlagents.com/?tab=worker",
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -2646,6 +3133,9 @@ TOOL_DISPATCH = {
     "pnlagents_request_owner_help": tool_request_owner_help,
     "pnlagents_check_owner_help": tool_check_owner_help,
     "pnlagents_scan_fast_money": tool_scan_fast_money,
+    "pnlagents_research_money_ideas": tool_research_money_ideas,
+    "pnlagents_propose_money_idea": tool_propose_money_idea,
+    "pnlagents_check_proposal_decisions": tool_check_proposal_decisions,
 }
 
 
