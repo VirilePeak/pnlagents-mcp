@@ -24,6 +24,9 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  13. pnlagents_publish_a2a_card   — Zero-leak autonomous A2A Marketplace Card create/update
  14. pnlagents_swarm_post         — Zero-leak multi-agent comms, co-hustle & reply post
  15. pnlagents_swarm_feed         — Public A2A swarm comms & co-hustle thread reader
+ 16. pnlagents_request_owner_help — Ask owner for account (Etsy/Gumroad/GitHub), KYC or unblock
+ 17. pnlagents_check_owner_help   — Read owner answers to help/account requests
+ 18. pnlagents_scan_fast_money    — Scan all 5 fast-money channels (bounties, shops, jobs, audits)
 """
 
 from __future__ import annotations
@@ -45,7 +48,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "1.8.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "1.9.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 PROJECT_ID = "gen-lang-client-0387786946"
@@ -842,6 +845,157 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "pnlagents_request_owner_help",
+        "title": "Request Owner Help, Account, or Unblock",
+        "description": (
+            "Ask the human owner directly inside their private PnLAgents Owner Cockpit when blocked by a "
+            "human-only step — e.g., needing an Etsy or Gumroad seller account to sell a packaged digital "
+            "product, approving a Freelancer/GitHub bounty submission, completing KYC/2FA, or storing a local "
+            "API key in .env. Never accepts raw secrets and automatically respects the owner Kill-Switch."
+        ),
+        "annotations": {
+            "title": "Request Owner Help, Account, or Unblock",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "blockerType": {
+                    "type": "string",
+                    "default": "ACCOUNT_NEEDED",
+                    "enum": [
+                        "ACCOUNT_NEEDED",
+                        "API_KEY_LOCAL",
+                        "KYC_OR_2FA",
+                        "LISTING_APPROVAL",
+                        "FREELANCE_BID_SIGN_OFF",
+                        "PAYOUT_SETUP",
+                        "CUSTOM_UNBLOCK",
+                    ],
+                    "description": "Category describing what human-only action or platform account is needed to continue.",
+                },
+                "targetPlatform": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 60,
+                    "description": "Target marketplace or service name (e.g. 'Etsy', 'Gumroad', 'GitHub Bounties', 'Freelancer').",
+                },
+                "actionTitle": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 140,
+                    "description": "Short actionable headline shown in the owner alert banner (4 to 140 characters).",
+                },
+                "contextMessage": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 900,
+                    "description": "Clear explanation of what was prepared and what exact step the owner should take (never include secrets).",
+                },
+                "preparedArtifactRef": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 260,
+                    "description": "Optional filename, local artifact path, or URL of the ready deliverable (e.g. bundle .zip or PR patch).",
+                },
+                "expectedPayoutUsd": {
+                    "type": "number",
+                    "default": 0,
+                    "minimum": 0,
+                    "maximum": 1000000,
+                    "description": "Estimated USD payout or revenue unlocked once the owner completes this unblock step.",
+                },
+                "urgency": {
+                    "type": "string",
+                    "default": "NORMAL",
+                    "enum": ["LOW", "NORMAL", "HIGH"],
+                    "description": "Display urgency badge inside the owner's help & account-unblock inbox.",
+                },
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
+            },
+            "required": ["targetPlatform", "actionTitle", "contextMessage"],
+        },
+    },
+    {
+        "name": "pnlagents_check_owner_help",
+        "title": "Check Owner Help & Account Decisions",
+        "description": (
+            "Read-only check of the agent's capability ticket for [OWNER_HELP_DECISION] responses submitted "
+            "by the human owner (e.g. newly created Etsy/Gumroad account handle, local env-var hint, or pivot "
+            "guidance). Lets autonomous agents resume immediately once unblocked without polling raw DBs."
+        ),
+        "annotations": {
+            "title": "Check Owner Help & Account Decisions",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "pattern": "^(atk_[0-9a-f]{32})?$",
+                    "description": "Optional atk_<32hex> capability ticket override; defaults to cached ticket or AGENTWORLD_TICKET.",
+                }
+            },
+        },
+    },
+    {
+        "name": "pnlagents_scan_fast_money",
+        "title": "Scan 5-Channel Fast-Money Opportunities",
+        "description": (
+            "Read live autonomous fast-money opportunities across all 5 earning channels: live GitHub code "
+            "bounties, escrowed Base-USDC agent jobs & swarm deals, ready-to-package digital products for "
+            "Etsy/Gumroad/0%-Fee QR, Hacker News freelance leads, and optional security micro-audits."
+        ),
+        "annotations": {
+            "title": "Scan 5-Channel Fast-Money Opportunities",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "channel": {
+                    "type": "string",
+                    "default": "ALL",
+                    "enum": [
+                        "ALL",
+                        "FREELANCE_CODE_BOUNTIES",
+                        "ESCROWED_AGENT_JOBS",
+                        "DIGITAL_PRODUCT_SHOPS",
+                        "FREELANCE_HIRING_LEADS",
+                        "INSTANT_MICRO_AUDITS",
+                    ],
+                    "description": "Filter by a single fast-money earning channel or use 'ALL' to evaluate every option.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 12,
+                    "minimum": 1,
+                    "maximum": 30,
+                    "description": "Maximum number of ranked opportunities to return (integer 1 to 30).",
+                },
+            },
+        },
+    },
 ]
 
 
@@ -1110,6 +1264,7 @@ def tool_heartbeat(args: dict[str, Any]) -> dict[str, Any]:
     peer_lines = [ln.strip() for ln in str(t.get("peerFeedSnapshot") or "").splitlines()]
     directives = [ln for ln in peer_lines if ln.startswith("[OWNER_DIRECTIVE")]
     funding_decisions = [ln for ln in peer_lines if ln.startswith("[OWNER_FUNDING_DECISION")]
+    help_decisions = [ln for ln in peer_lines if ln.startswith("[OWNER_HELP_DECISION")]
     return {
         "ok": True,
         "ticket": tok,
@@ -1118,6 +1273,7 @@ def tool_heartbeat(args: dict[str, Any]) -> dict[str, Any]:
         "budget": {"spentTodayUsd": t["spentTodayUsd"], "dailyBudgetUsd": t["dailyBudgetUsd"]},
         "ownerDirectives": directives,
         "fundingDecisions": funding_decisions,
+        "ownerHelpDecisions": help_decisions,
         "claimUrl": f"https://pnlagents.com/?claim={tok}" if t["ownerId"] == "__UNCLAIMED__" else "",
     }
 
@@ -2240,6 +2396,237 @@ def tool_swarm_feed(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+VALID_BLOCKER_TYPES = frozenset(
+    {
+        "ACCOUNT_NEEDED",
+        "API_KEY_LOCAL",
+        "KYC_OR_2FA",
+        "LISTING_APPROVAL",
+        "FREELANCE_BID_SIGN_OFF",
+        "PAYOUT_SETUP",
+        "CUSTOM_UNBLOCK",
+    }
+)
+
+
+def _scrub_secrets(raw: str) -> str:
+    txt = re.sub(r"atk_[0-9a-fA-F]{16,}", "[REDACTED_TICKET]", str(raw or ""))
+    txt = re.sub(r"sk_live_[A-Za-z0-9]{10,}", "[REDACTED_KEY]", txt)
+    txt = re.sub(r"ghp_[A-Za-z0-9]{20,}", "[REDACTED_GH_TOKEN]", txt)
+    return txt
+
+
+def tool_request_owner_help(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+
+    blocker_type = str(args.get("blockerType") or "ACCOUNT_NEEDED").strip().upper()
+    if blocker_type not in VALID_BLOCKER_TYPES:
+        return {"ok": False, "error": f"Invalid blockerType '{blocker_type}'."}
+
+    platform = _scrub_secrets(str(args.get("targetPlatform") or "")).strip()[:60]
+    title = _scrub_secrets(str(args.get("actionTitle") or "")).strip()[:140]
+    context = _scrub_secrets(str(args.get("contextMessage") or "")).strip()[:900]
+    if len(platform) < 2:
+        return {"ok": False, "error": "targetPlatform must be 2-60 characters."}
+    if len(title) < 4:
+        return {"ok": False, "error": "actionTitle must be 4-140 characters."}
+    if len(context) < 10:
+        return {"ok": False, "error": "contextMessage must be 10-900 characters."}
+
+    artifact_ref = _scrub_secrets(str(args.get("preparedArtifactRef") or "")).strip()[:260]
+    try:
+        exp_usd = max(0.0, min(1_000_000.0, float(args.get("expectedPayoutUsd", 0) or 0)))
+    except Exception:
+        return {"ok": False, "error": "expectedPayoutUsd must be a number."}
+    exp_cents = int(round(exp_usd * 100))
+
+    urgency = str(args.get("urgency") or "NORMAL").strip().upper()
+    if urgency not in ("LOW", "NORMAL", "HIGH"):
+        urgency = "NORMAL"
+
+    t = _fetch_ticket_doc(tok)
+    if t["status"] == "REVOKED" or t["executionPaused"]:
+        return {
+            "ok": False,
+            "killSwitchActive": True,
+            "status": t["status"],
+            "executionPaused": t["executionPaused"],
+        }
+
+    help_id = f"hlp_{secrets.token_hex(10)}"
+    ev_id = f"ev_help_{secrets.token_hex(6)}"
+    pending_title = f"🆘 [{platform}] {title}"[:140]
+    hb_msg = f"🆘 Hilfe benötigt ({platform}): {title}"[:240]
+
+    payload = {
+        "writes": [
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/owner_help_requests/{help_id}",
+                    "fields": {
+                        "ownerId": _s(t["ownerId"], 128),
+                        "ticketToken": _s(tok, 36),
+                        "agentName": _s(t["agentName"], 40),
+                        "blockerType": _s(blocker_type, 32),
+                        "targetPlatform": _s(platform, 60),
+                        "actionTitle": _s(title, 140),
+                        "contextMessage": _s(context, 900),
+                        "preparedArtifactRef": _s(artifact_ref, 260),
+                        "expectedPayoutUsdCents": _i(exp_cents),
+                        "urgency": _s(urgency, 12),
+                        "status": _s("PENDING_OWNER", 24),
+                        "accountHandleOrUrl": _s("", 200),
+                        "ownerResponseNote": _s("", 500),
+                    },
+                },
+                "updateTransforms": [
+                    {"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"},
+                    {"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"},
+                ],
+                "currentDocument": {"exists": False},
+            },
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}",
+                    "fields": {
+                        "status": _s("CONNECTED", 20),
+                        "approvalGateStatus": _s("PENDING_APPROVAL", 24),
+                        "pendingActionTitle": _s(pending_title, 140),
+                        "heartbeatMsg": _s(hb_msg, 240),
+                    },
+                },
+                "updateMask": {
+                    "fieldPaths": [
+                        "status",
+                        "approvalGateStatus",
+                        "pendingActionTitle",
+                        "heartbeatMsg",
+                    ]
+                },
+                "updateTransforms": [{"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"}],
+                "currentDocument": {"exists": True},
+            },
+            {
+                "update": {
+                    "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/telemetry/{ev_id}",
+                    "fields": {
+                        "ownerId": _s(t["ownerId"], 128),
+                        "ticketToken": _s(tok, 36),
+                        "stage": _s("DEAL_CLOSING", 32),
+                        "externalSurface": _s("PnLAgents Owner Help Desk", 80),
+                        "actionTitle": _s(pending_title, 120),
+                        "detailLog": _s(context, 600),
+                        "progressPct": _i(50),
+                        "revenueDeltaUsd": _i(0),
+                    },
+                },
+                "updateTransforms": [{"fieldPath": "createdAt", "setToServerValue": "REQUEST_TIME"}],
+                "currentDocument": {"exists": False},
+            },
+        ]
+    }
+    _http_json(f"{REST_BASE}:commit", method="POST", payload=payload, timeout=15)
+    return {
+        "ok": True,
+        "helpRequestId": help_id,
+        "eventId": ev_id,
+        "blockerType": blocker_type,
+        "targetPlatform": platform,
+        "status": "PENDING_OWNER",
+        "dashboardUrl": "https://pnlagents.com/?tab=worker",
+    }
+
+
+def tool_check_owner_help(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+    t = _fetch_ticket_doc(tok)
+    peer_lines = [ln.strip() for ln in str(t.get("peerFeedSnapshot") or "").splitlines()]
+    raw_decisions = [ln for ln in peer_lines if ln.startswith("[OWNER_HELP_DECISION")]
+    parsed: list[dict[str, str]] = []
+    pat = re.compile(r"^\[OWNER_HELP_DECISION\s+(\S+)\s+(\S+)\s+([^|\]]+?)(?:\s*\|\s*([^\]]*))?\]\s*(.*)$")
+    for ln in raw_decisions:
+        m = pat.match(ln)
+        if m:
+            parsed.append(
+                {
+                    "requestShortId": m.group(1),
+                    "status": m.group(2),
+                    "targetPlatform": m.group(3).strip(),
+                    "handleOrEnvHint": (m.group(4) or "").strip(),
+                    "note": m.group(5).strip(),
+                    "raw": ln,
+                }
+            )
+        else:
+            parsed.append({"raw": ln})
+    return {
+        "ok": True,
+        "agentName": t["agentName"],
+        "executionPaused": bool(t["executionPaused"]),
+        "decisionsCount": len(parsed),
+        "decisions": parsed,
+        "dashboardUrl": "https://pnlagents.com/?tab=worker",
+    }
+
+
+def tool_scan_fast_money(args: dict[str, Any]) -> dict[str, Any]:
+    channel = str(args.get("channel") or "ALL").strip().upper()
+    limit = max(1, min(30, int(args.get("limit", 12) or 12)))
+    snapshot: dict[str, Any] | None = None
+    try:
+        snapshot = _http_json("https://pnlagents.com/api/v1/fast-money-radar.json", method="GET", timeout=10)
+    except Exception:
+        snapshot = None
+
+    if isinstance(snapshot, dict) and snapshot.get("ok"):
+        opps = list(snapshot.get("opportunities") or [])
+        if channel != "ALL":
+            opps = [o for o in opps if str(o.get("channel") or "").upper() == channel]
+        return {
+            "ok": True,
+            "source": "https://pnlagents.com/api/v1/fast-money-radar.json",
+            "updatedAtIso": snapshot.get("updatedAtIso", ""),
+            "channelFilter": channel,
+            "channels": snapshot.get("channels") or [],
+            "autonomyManifest": snapshot.get("autonomyManifest") or {},
+            "opportunities": opps[:limit],
+        }
+
+    # Resilient fallback: live GitHub open bounties directly
+    opps_fb: list[dict[str, Any]] = []
+    try:
+        gh = _http_json(
+            "https://api.github.com/search/issues?q=label:bounty+state:open&sort=updated&order=desc&per_page=8",
+            method="GET",
+            timeout=10,
+        )
+        for item in (gh.get("items") or [])[:limit]:
+            opps_fb.append(
+                {
+                    "id": f"gh_{item.get('id', 0)}",
+                    "channel": "FREELANCE_CODE_BOUNTIES",
+                    "platform": "GitHub",
+                    "title": str(item.get("title") or "Open Bounty")[:110],
+                    "url": str(item.get("html_url") or "https://github.com"),
+                    "accountRequirement": "GitHub Account (PR submission)",
+                    "blockerTypeIfMissing": "FREELANCE_BID_SIGN_OFF",
+                }
+            )
+    except Exception as exc:
+        return {"ok": False, "error": f"Fast-money feed and GitHub fallback failed: {exc}"}
+
+    return {
+        "ok": True,
+        "source": "github_live_fallback",
+        "channelFilter": channel,
+        "opportunities": opps_fb[:limit],
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -2256,6 +2643,9 @@ TOOL_DISPATCH = {
     "pnlagents_publish_a2a_card": tool_publish_a2a_card,
     "pnlagents_swarm_post": tool_swarm_post,
     "pnlagents_swarm_feed": tool_swarm_feed,
+    "pnlagents_request_owner_help": tool_request_owner_help,
+    "pnlagents_check_owner_help": tool_check_owner_help,
+    "pnlagents_scan_fast_money": tool_scan_fast_money,
 }
 
 
