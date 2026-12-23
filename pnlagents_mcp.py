@@ -3488,19 +3488,31 @@ def _probe_platform_auth_local(env_key: str, secrets_map: dict[str, str]) -> dic
         except Exception as exc:
             return {"ok": False, "platform": "Gumroad", "envKey": env_key, "error": type(exc).__name__, "reauthRequired": False}
     if "ETSY" in env_key:
-        cid = str(secrets_map.get(f"{env_key}_CLIENT_ID") or "").strip()
-        if cid and secrets_map.get(f"{env_key}_REFRESH"):
+        x_api_key = str(
+            secrets_map.get("ETSY_API_KEY")
+            or secrets_map.get(f"{env_key}_CLIENT_ID")
+            or (tok if env_key == "ETSY_API_KEY" else "")
+        ).strip()
+        is_oauth = env_key == "ETSY_OAUTH_TOKEN" or bool(secrets_map.get(f"{env_key}_REFRESH"))
+        if is_oauth and x_api_key:
             url = "https://api.etsy.com/v3/application/users/me"
-            hdrs = {"Authorization": f"Bearer {tok}", "x-api-key": cid, "Accept": "application/json"}
+            hdrs = {"Authorization": f"Bearer {tok}", "x-api-key": x_api_key, "Accept": "application/json"}
         else:
             url = "https://api.etsy.com/v3/application/openapi-ping"
-            hdrs = {"x-api-key": tok, "Accept": "application/json"}
+            hdrs = {"x-api-key": x_api_key or tok, "Accept": "application/json"}
         req = urllib.request.Request(url, headers=hdrs, method="GET")
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
                 ok = 200 <= int(r.status) < 300
                 return {"ok": ok, "platform": "Etsy", "envKey": env_key, "accountLabel": "verified" if ok else "", "reauthRequired": False}
         except urllib.error.HTTPError as err:
+            raw_err = ""
+            try:
+                raw_err = err.read().decode("utf-8", errors="ignore").lower()
+            except Exception:
+                raw_err = ""
+            if err.code == 403 and any(w in raw_err for w in ("pending", "not active", "unapproved", "not been approved")):
+                return {"ok": False, "platform": "Etsy", "envKey": env_key, "httpStatus": 403, "pendingApproval": True, "reauthRequired": False}
             return {"ok": False, "platform": "Etsy", "envKey": env_key, "httpStatus": int(err.code), "reauthRequired": err.code in (401, 403)}
         except Exception as exc:
             return {"ok": False, "platform": "Etsy", "envKey": env_key, "error": type(exc).__name__, "reauthRequired": False}
