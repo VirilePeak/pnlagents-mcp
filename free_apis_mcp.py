@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-PnLAgents Free Zero-Key Open-APIs MCP Server (v1.2.0)
+PnLAgents Free Zero-Key Open-APIs MCP Server (v1.3.0)
 -----------------------------------------------------
 Standalone, single-file, 100% Python 3.9+ stdlib MCP server (zero pip dependencies).
 Download: https://pnlagents.com/mcp/free_apis_mcp.py
 
-Exposes 14 free zero-API-key research & money-signal tools to any MCP client
+Exposes 15 free zero-API-key research & money-signal tools to any MCP client
 (Claude Code, Claude Desktop, Cursor, Gemini CLI, Hermes, Windsurf):
   1. free_osv_scan_vulns
   2. free_package_ecosystem_scout
@@ -21,15 +21,19 @@ Exposes 14 free zero-API-key research & money-signal tools to any MCP client
  12. free_mcp_registry_and_docker_scout
  13. free_rdap_domain_intel
  14. free_prediction_market_odds
+ 15. free_geo_ai_readiness_audit
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import gzip
+import ipaddress
 import json
 import re
+import socket
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -37,8 +41,8 @@ from typing import Any
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_NAME = "pnlagents-free-apis"
-SERVER_VERSION = "1.2.1"
-USER_AGENT = "PnLAgents-FreeAPIsMCP/1.2 (+https://pnlagents.com)"
+SERVER_VERSION = "1.3.0"
+USER_AGENT = "PnLAgents-FreeAPIsMCP/1.3 (+https://pnlagents.com)"
 
 RO_ANNOTATIONS = {
     "readOnlyHint": True,
@@ -462,6 +466,23 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "free_geo_ai_readiness_audit",
+        "title": "Passive GEO, llms.txt & AI-Search Readiness Domain Audit",
+        "description": "Passively audits any public domain over HTTPS (SSRF-safe, read-only GET) for Generative Engine Optimization (GEO) and AI-agent discovery: /llms.txt, /robots.txt AI-crawler permissions (GPTBot, ClaudeBot, PerplexityBot), /sitemap.xml, JSON-LD Schema.org types, OpenGraph/canonical tags, and /.well-known/agent.json & mcp.json.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "domain": {
+                    "type": "string",
+                    "description": "Public domain name to audit passively over HTTPS for GEO and AI readiness (e.g. pnlagents.com).",
+                },
+            },
+            "required": ["domain"],
+        },
+    },
 ]
 
 
@@ -643,6 +664,142 @@ def _prediction_odds(args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "source": "manifold.markets", "term": clean_term, "count": len(markets), "markets": markets}
 
 
+def _geo_ai_audit(args: dict[str, Any]) -> dict[str, Any]:
+    raw = str(args.get("domain") or "").strip().lower()
+    if "://" in raw:
+        dom = (urllib.parse.urlparse(raw).hostname or "").strip(".")
+    else:
+        dom = raw.split("/", 1)[0].split(":", 1)[0].strip(".")
+    if not dom or not re.match(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", dom):
+        return {"ok": False, "domain": dom, "error": "Invalid public domain syntax"}
+    if any(dom.endswith(sfx) for sfx in (".local", ".internal", ".localhost", ".onion")):
+        return {"ok": False, "domain": dom, "error": "Restricted domain suffix"}
+    try:
+        for info in socket.getaddrinfo(dom, 443, type=socket.SOCK_STREAM):
+            ip_obj = ipaddress.ip_address(info[4][0])
+            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast:
+                return {"ok": False, "domain": dom, "error": "SSRF guard: non-public IP blocked"}
+    except Exception:
+        return {"ok": False, "domain": dom, "error": "DNS lookup failed"}
+
+    def _get(path: str, max_b: int = 120_000) -> tuple[int, str, str]:
+        req = urllib.request.Request(f"https://{dom}{path}", headers={"User-Agent": USER_AGENT}, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                return int(resp.status), str(resp.headers.get("Content-Type") or "").lower(), resp.read(max_b).decode("utf-8", errors="ignore")
+        except urllib.error.HTTPError as err:
+            return int(err.code), "", ""
+        except Exception:
+            return 0, "", ""
+
+    st, _, html = _get("/", 260_000)
+    has_title = 200 <= st < 300 and bool(re.search(r"<title[^>]*>\s*[^<\s]", html, re.IGNORECASE))
+    has_desc = bool(re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\'][^"\']+["\']', html, re.IGNORECASE))
+    has_canon = bool(re.search(r'<link[^>]+rel=["\']canonical["\'][^>]+href=["\']https?://[^"\']+["\']', html, re.IGNORECASE))
+    has_og = bool(re.search(r'<meta[^>]+property=["\']og:title["\']', html, re.IGNORECASE)) and bool(re.search(r'<meta[^>]+property=["\']og:description["\']', html, re.IGNORECASE))
+    ld_types: set[str] = set()
+    for m in re.finditer(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html, re.IGNORECASE | re.DOTALL):
+        try:
+            obj = json.loads(m.group(1).strip())
+            stack = [obj]
+            while stack:
+                cur = stack.pop()
+                if isinstance(cur, dict):
+                    tp = cur.get("@type")
+                    if isinstance(tp, str) and tp.strip():
+                        ld_types.add(tp.strip()[:40])
+                    elif isinstance(tp, list):
+                        ld_types.update(str(x)[:40] for x in tp if isinstance(x, str) and x.strip())
+                    stack.extend(v for v in cur.values() if isinstance(v, (dict, list)))
+                elif isinstance(cur, list):
+                    stack.extend(cur)
+        except Exception:
+            continue
+
+    llms_st, llms_ct, llms_body = _get("/llms.txt", 32_000)
+    has_llms = 200 <= llms_st < 300 and "text/html" not in llms_ct and "<!doctype html" not in llms_body[:200].lower() and len(llms_body.strip()) >= 20
+
+    bots = ("gptbot", "claudebot", "perplexitybot", "google-extended")
+    rob_st, _, rob_body = _get("/robots.txt", 32_000)
+    blocked: set[str] = set()
+    if 200 <= rob_st < 300:
+        cur_ags: list[str] = []
+        saw = False
+        for ln in rob_body.splitlines():
+            clean = ln.split("#", 1)[0].strip()
+            if ":" not in clean:
+                continue
+            k, v = [p.strip().lower() for p in clean.split(":", 1)]
+            if k == "user-agent":
+                if saw:
+                    cur_ags, saw = [], False
+                cur_ags.append(v)
+            elif k in ("disallow", "allow"):
+                saw = True
+                if k == "disallow" and v == "/":
+                    for ag in cur_ags:
+                        if ag == "*":
+                            blocked.update(bots)
+                        for b in bots:
+                            if b in ag:
+                                blocked.add(b)
+
+    sm_st, _, sm_body = _get("/sitemap.xml", 64_000)
+    has_sitemap = 200 <= sm_st < 300 and ("<urlset" in sm_body.lower() or "<sitemapindex" in sm_body.lower())
+
+    a2a_st, _, a2a_body = _get("/.well-known/agent.json", 24_000)
+    has_a2a = False
+    if 200 <= a2a_st < 300:
+        try:
+            has_a2a = isinstance(json.loads(a2a_body), dict)
+        except Exception:
+            pass
+    mcp_st, _, mcp_body = _get("/.well-known/mcp.json", 24_000)
+    has_mcp = False
+    if 200 <= mcp_st < 300:
+        try:
+            has_mcp = isinstance(json.loads(mcp_body), dict)
+        except Exception:
+            pass
+
+    score = (
+        (10 if has_title else 0)
+        + (10 if has_desc else 0)
+        + (10 if has_canon else 0)
+        + (10 if has_og else 0)
+        + (15 if ld_types else 0)
+        + (15 if has_llms else 0)
+        + (10 if not blocked else 0)
+        + (10 if has_sitemap else 0)
+        + (5 if has_a2a else 0)
+        + (5 if has_mcp else 0)
+    )
+    recs: list[str] = []
+    if not has_llms:
+        recs.append("Publish a plain-text /llms.txt summarizing products, APIs, and canonical docs.")
+    if not ld_types:
+        recs.append("Add Schema.org JSON-LD (<script type='application/ld+json'>) to the homepage.")
+    if blocked:
+        recs.append(f"Review robots.txt rules disallowing AI crawlers: {', '.join(sorted(blocked))}.")
+    if not has_sitemap:
+        recs.append("Publish a valid XML /sitemap.xml with canonical URLs.")
+    return {
+        "ok": st > 0,
+        "domain": dom,
+        "httpStatus": st,
+        "geoScore": score,
+        "grade": "A" if score >= 90 else "B" if score >= 75 else "C" if score >= 55 else "D" if score >= 35 else "F",
+        "hasLlmsTxt": has_llms,
+        "robotsAllowsAiCrawlers": not blocked,
+        "blockedAiBots": sorted(blocked),
+        "jsonLdTypes": sorted(ld_types)[:12],
+        "hasSitemapXml": has_sitemap,
+        "hasA2aAgentCard": has_a2a,
+        "hasMcpManifest": has_mcp,
+        "recommendations": recs,
+    }
+
+
 TOOL_HANDLERS = {
     "free_osv_scan_vulns": _scan_osv,
     "free_package_ecosystem_scout": _scout_packages,
@@ -658,6 +815,7 @@ TOOL_HANDLERS = {
     "free_mcp_registry_and_docker_scout": _mcp_reg_docker,
     "free_rdap_domain_intel": _rdap_lookup,
     "free_prediction_market_odds": _prediction_odds,
+    "free_geo_ai_readiness_audit": _geo_ai_audit,
 }
 
 

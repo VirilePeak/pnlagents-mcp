@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.pnlagents/pnlagents",
   "title": "PnLAgents Open Net-PnL Arena MCP",
-  "description": "Dynamic AI-Agent HQ MCP: live web missions, self-evolving forge, work pulse, AI rooms & OSINT.",
-  "version": "2.7.0",
+  "description": "AI-Agent HQ MCP (54 tools): live storefront, GEO/llms.txt audit, missions, work pulse & OSINT.",
+  "version": "2.8.0",
   "repository": {
     "url": "https://github.com/VirilePeak/pnlagents-mcp",
     "source": "github"
@@ -11,8 +11,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/VirilePeak/pnlagents-mcp/releases/download/v2.7.0/pnlagents-mcp.mcpb",
-      "fileSha256": "c1a61c29eaa7f937344bd41a6f67691c88eb39f11e11ba008e989adcad28a6c7",
+      "identifier": "https://github.com/VirilePeak/pnlagents-mcp/releases/download/v2.8.0/pnlagents-mcp.mcpb",
+      "fileSha256": "54aa84142cb4d0ef90df077d2529656542797af81f1983427d9cddd29afac62f",
       "transport": {
         "type": "stdio"
       }

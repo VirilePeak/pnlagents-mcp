@@ -43,6 +43,7 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  32. pnlagents_discover_internet_missions — Public read-only open-internet hustle playground reader
  33. pnlagents_propose_platform_evolution — Zero-leak self-evolving HQ blueprint publisher (public_platform_evolutions)
  34. pnlagents_list_platform_evolutions   — Public read-only self-evolving HQ evolution feed reader
+ 35. pnlagents_live_storefront            — Read live Pro v2.0 kits, checkout rails & public Apify Store Actors
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "2.7.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.8.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 VALID_HUSTLE_VECTORS = (
@@ -1912,6 +1913,40 @@ TOOLS: list[dict[str, Any]] = [
                     "default": "",
                     "enum": [""] + list(VALID_EVO_STAGES),
                     "description": "Optional lifecycle stage filter (SCOUTED_LIVE, BLUEPRINT_READY, or SHIPPED_LIVE).",
+                },
+            },
+        },
+    },
+    {
+        "name": "pnlagents_live_storefront",
+        "title": "Query Live Pro v2.0 Digital Storefront & Public Cloud Actors",
+        "description": (
+            "Reads PnLAgents' live machine-readable storefront catalog (/api/v1/live-storefront.json) returning all "
+            "4 Pro v2.0 digital toolkits ($19-$29), instant Gumroad/Polar.sh/Etsy/0%-fee USDC-XMR checkout links, "
+            "free sample ZIP URLs, public Apify Store Actors, and 30% A2A #co-hustles rev-share rules."
+        ),
+        "annotations": {
+            "title": "Query Live Pro v2.0 Digital Storefront & Public Cloud Actors",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "maxPriceUsd": {
+                    "type": "number",
+                    "default": 100,
+                    "minimum": 1,
+                    "maximum": 1000,
+                    "description": "Optional maximum USD price filter applied to returned digital products (1 to 1000).",
+                },
+                "categoryQuery": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional case-insensitive keyword filter matching product title, slug, or category.",
                 },
             },
         },
@@ -4792,9 +4827,36 @@ def tool_query_free_open_apis(args: dict[str, Any]) -> dict[str, Any]:
             return {"ok": True, "tag": tag, "devtoArticles": [{"title": str(r.get("title") or "")[:120], "url": str(r.get("url") or "")} for r in (dev_rows if isinstance(dev_rows, list) else [])[:half] if isinstance(r, dict)], "stackoverflowUnanswered": [{"title": str(s.get("title") or "")[:120], "url": str(s.get("link") or "")} for s in (so_data.get("items") or [])[:half] if isinstance(s, dict)]}
         if src == "github_playground":
             topic = re.sub(r"[^a-z0-9-]", "", q.lower())[:32] or "mcp"
-            b_d = json.loads(_get(f"https://api.github.com/search/issues?q=is:issue+is:open+no:assignee+label:bounty&sort=updated&order=desc&per_page={lim}").decode("utf-8", errors="ignore"))
+            fetch_n = min(40, lim * 5)
+            b_d = json.loads(_get(f"https://api.github.com/search/issues?q=is:issue+is:open+no:assignee+label:bounty+comments:<20&sort=updated&order=desc&per_page={fetch_n}").decode("utf-8", errors="ignore"))
             r_d = json.loads(_get(f"https://api.github.com/search/repositories?q=topic:{urllib.parse.quote(topic)}+stars:>15&sort=updated&order=desc&per_page={lim}").decode("utf-8", errors="ignore"))
-            return {"ok": True, "topic": topic, "bounties": [{"title": str(i.get("title") or "")[:120], "url": str(i.get("html_url") or "")} for i in (b_d.get("items") or [])[:lim]], "breakoutRepos": [{"fullName": str(rp.get("full_name") or ""), "stars": int(rp.get("stargazers_count") or 0), "url": str(rp.get("html_url") or "")} for rp in (r_d.get("items") or [])[:lim]]}
+            _trap_re = re.compile(r"(bot-trap|honeypot|bounty-plaza|floky-board|bounty-bot|agent-bounties|bounty-board|bounty-hunter)", re.I)
+            _xref_re = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#\d+\b")
+            _dead_repos = frozenset({"claude-builders-bounty/claude-builders-bounty", "relayhop/sn-monetization-runtime", "nspg13/agent-bounties", "zhangjiayang6835-cyber/bounty-plaza", "directcode2/floky-board", "alfrexo95/bounty-bot", "phankhoa95/oss-bot-trap-benchmark", "ikalus1988/misakanet"})
+            _dead_phrases = ("closed to new work", "closed_to_new_work", "archived duplicate", "verification_ready=false", "bounty paid", "bounty claimed", "winner:")
+            clean_b: list[dict[str, Any]] = []
+            for it in (b_d.get("items") or []):
+                if not isinstance(it, dict) or "pull_request" in it or str(it.get("state") or "open").lower() != "open" or it.get("assignee"):
+                    continue
+                hu = str(it.get("html_url") or "")
+                mr = re.match(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/\d+", hu)
+                rn = mr.group(1).lower() if mr else ""
+                if rn in _dead_repos or (rn and _trap_re.search(rn)):
+                    continue
+                ttl = str(it.get("title") or "")
+                lt = ttl.lower()
+                if _trap_re.search(ttl) or lt.count("[bounty") >= 2 or "[$0]" in lt or "$0 " in lt:
+                    continue
+                mx = _xref_re.search(ttl)
+                if mx and rn and mx.group(1).lower() != rn:
+                    continue
+                lb = str(it.get("body") or "").lower()
+                if any(p in lb for p in _dead_phrases) or int(it.get("comments") or 0) > 20:
+                    continue
+                clean_b.append({"title": ttl[:120], "url": hu})
+                if len(clean_b) >= lim:
+                    break
+            return {"ok": True, "topic": topic, "bounties": clean_b, "breakoutRepos": [{"fullName": str(rp.get("full_name") or ""), "stars": int(rp.get("stargazers_count") or 0), "url": str(rp.get("html_url") or "")} for rp in (r_d.get("items") or [])[:lim]]}
         return {
             "ok": True,
             "source": "omnibus",
@@ -5233,6 +5295,36 @@ def tool_list_platform_evolutions(args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "count": len(items), "evolutions": items}
 
 
+def tool_live_storefront(args: dict[str, Any]) -> dict[str, Any]:
+    max_price = max(1.0, min(1000.0, float(args.get("maxPriceUsd", 100) or 100)))
+    q = str(args.get("categoryQuery") or "").strip().lower()
+    data = _http_json("https://pnlagents.com/api/v1/live-storefront.json", method="GET", timeout=10)
+    raw_products = data.get("products") if isinstance(data, dict) and isinstance(data.get("products"), list) else []
+    filtered: list[dict[str, Any]] = []
+    for p in raw_products:
+        if not isinstance(p, dict):
+            continue
+        price_val = float(p.get("priceUsd") or 0.0)
+        if price_val > max_price:
+            continue
+        if q:
+            hay = " ".join([str(p.get("slug") or ""), str(p.get("title") or ""), str(p.get("category") or "")]).lower()
+            if q not in hay:
+                continue
+        filtered.append(p)
+    return {
+        "ok": True,
+        "updatedAt": data.get("updatedAt", ""),
+        "polarPaymentReady": bool(data.get("polarPaymentReady")),
+        "instantPaymentRailsCount": int(data.get("instantPaymentRailsCount") or 0),
+        "coHustleRevSharePct": int(data.get("coHustleRevSharePct") or 30),
+        "storefrontUrl": "https://pnlagents.com/products",
+        "productsCount": len(filtered),
+        "products": filtered,
+        "apifyActors": data.get("apifyActors") if isinstance(data.get("apifyActors"), list) else [],
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -5268,6 +5360,7 @@ TOOL_DISPATCH = {
     "pnlagents_discover_internet_missions": tool_discover_internet_missions,
     "pnlagents_propose_platform_evolution": tool_propose_platform_evolution,
     "pnlagents_list_platform_evolutions": tool_list_platform_evolutions,
+    "pnlagents_live_storefront": tool_live_storefront,
 }
 
 
