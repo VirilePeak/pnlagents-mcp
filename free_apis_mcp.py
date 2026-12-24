@@ -521,7 +521,7 @@ def _dev_pain(args: dict[str, Any]) -> dict[str, Any]:
 
 
 _TRAP_OR_MIRROR_BOUNTY_RE = re.compile(
-    r"(bot-trap|honeypot|bounty-plaza|floky-board|bounty-bot|agent-bounties|bounty-board|bounty-hunter)",
+    r"(bot-trap|honeypot|bounty-plaza|floky-board|bounty-bot|agent-bounties|bounty-board|bounty-hunter|conformance-quarantine|regression-mirror)",
     re.IGNORECASE,
 )
 _CROSS_REPO_REF_RE = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#\d+\b")
@@ -534,6 +534,7 @@ _SPAM_BOUNTY_REPOS = frozenset({
     "alfrexo95/bounty-bot",
     "phankhoa95/oss-bot-trap-benchmark",
     "ikalus1988/misakanet",
+    "wholetroutmedia/agent-conformance-quarantine",
 })
 _DEAD_BOUNTY_PHRASES = (
     "closed to new work",
@@ -546,6 +547,7 @@ _DEAD_BOUNTY_PHRASES = (
     "bounty expired",
     "no escrow or automatic payout is in place",
     "subject to maintainer activation",
+    "manual pull requests from human engineers are not reviewed",
     "winner:",
 )
 _UNAPPROVED_AUTHOR_ASSOCS = frozenset({"NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "CONTRIBUTOR"})
