@@ -3398,6 +3398,77 @@ def _scrub_secrets(raw: str) -> str:
     return txt
 
 
+_MCP_PLATFORM_ENV_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("github", ("GITHUB_TOKEN",)),
+    ("gumroad", ("GUMROAD_ACCESS_TOKEN",)),
+    ("polar", ("POLAR_ACCESS_TOKEN",)),
+    ("apify", ("APIFY_API_TOKEN",)),
+    ("etsy", ("ETSY_OAUTH_TOKEN", "ETSY_API_KEY")),
+    ("lemon", ("LEMONSQUEEZY_API_KEY",)),
+    ("payhip", ("PAYHIP_API_KEY",)),
+    ("hugging", ("HF_TOKEN",)),
+    ("metaculus", ("METACULUS_TOKEN",)),
+    ("whop", ("WHOP_API_KEY",)),
+    ("itch", ("ITCHIO_API_KEY",)),
+    ("freelancer", ("FREELANCER_OAUTH_TOKEN",)),
+)
+
+
+def _find_existing_vault_keys_for_platform(tok: str, platform: str) -> list[str]:
+    low = str(platform or "").strip().lower()
+    groups = [keys for needle, keys in _MCP_PLATFORM_ENV_GROUPS if needle in low]
+    if not groups:
+        return []
+
+    known_keys: set[str] = set()
+    for _, key_opts in groups:
+        for k in key_opts:
+            if str(os.environ.get(k) or "").strip():
+                known_keys.add(k)
+
+    cred_file = Path.home() / ".pnlagents" / "credentials.env"
+    if cred_file.is_file():
+        try:
+            for raw_ln in cred_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                ln = raw_ln.strip()
+                if not ln or ln.startswith("#") or "=" not in ln:
+                    continue
+                k, v = ln.split("=", 1)
+                if v.strip().strip("'\""):
+                    known_keys.add(k.strip().upper())
+        except Exception:
+            pass
+
+    if not all(any(k in known_keys for k in grp) for grp in groups):
+        try:
+            rows = _http_json(
+                f"{REST_BASE}/agent_bootstrap_tickets/{tok}:runQuery",
+                method="POST",
+                payload={"structuredQuery": {"from": [{"collectionId": "credential_drops"}], "limit": 40}},
+                timeout=8,
+            )
+            for row in (rows if isinstance(rows, list) else []):
+                doc = row.get("document") if isinstance(row, dict) else None
+                if not isinstance(doc, dict):
+                    continue
+                f = doc.get("fields") or {}
+                st = str((f.get("status") or {}).get("stringValue") or "")
+                ek = str((f.get("envKeyName") or {}).get("stringValue") or "").strip().upper()
+                if st == "CONSUMED_WIPED" and ek:
+                    known_keys.add(ek)
+        except Exception:
+            pass
+
+    matched: list[str] = []
+    for grp in groups:
+        found = next((k for k in grp if k in known_keys), "")
+        if not found:
+            return []
+        if found not in matched:
+            matched.append(found)
+    return matched
+
+
 def tool_request_owner_help(args: dict[str, Any]) -> dict[str, Any]:
     tok = resolve_ticket(str(args.get("ticket") or ""))
     if not tok:
@@ -3436,6 +3507,17 @@ def tool_request_owner_help(args: dict[str, Any]) -> dict[str, Any]:
             "status": t["status"],
             "executionPaused": t["executionPaused"],
         }
+
+    if blocker_type in ("ACCOUNT_NEEDED", "API_KEY_LOCAL"):
+        reused_keys = _find_existing_vault_keys_for_platform(tok, platform)
+        if reused_keys:
+            return {
+                "ok": True,
+                "reusedExistingVaultToken": True,
+                "reusedEnvKeys": reused_keys,
+                "targetPlatform": platform,
+                "note": "Existing credential already stored in local vault; reuse it directly without asking the owner for a new token.",
+            }
 
     help_id = f"hlp_{secrets.token_hex(10)}"
     ev_id = f"ev_help_{secrets.token_hex(6)}"

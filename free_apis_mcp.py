@@ -538,12 +538,18 @@ _SPAM_BOUNTY_REPOS = frozenset({
 _DEAD_BOUNTY_PHRASES = (
     "closed to new work",
     "closed_to_new_work",
+    "scoring window ended",
     "archived duplicate",
     "verification_ready=false",
     "bounty paid",
     "bounty claimed",
+    "bounty expired",
+    "no escrow or automatic payout is in place",
+    "subject to maintainer activation",
     "winner:",
 )
+_UNAPPROVED_AUTHOR_ASSOCS = frozenset({"NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "CONTRIBUTOR"})
+_MAX_BOUNTY_AGE_DAYS = 150
 
 
 def _is_authentic_gh_bounty(it: dict[str, Any]) -> bool:
@@ -566,6 +572,17 @@ def _is_authentic_gh_bounty(it: dict[str, Any]) -> bool:
     low_b = str(it.get("body") or "").lower()
     if any(p in low_b for p in _DEAD_BOUNTY_PHRASES):
         return False
+    author_assoc = str(it.get("author_association") or "").strip().upper()
+    if author_assoc in _UNAPPROVED_AUTHOR_ASSOCS and ("proposal" in low_t or "bounty proposal" in low_b[:500]):
+        return False
+    created_raw = str(it.get("created_at") or "").strip()
+    if created_raw:
+        try:
+            created_dt = dt.datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
+            if (dt.datetime.now(dt.timezone.utc) - created_dt).days > _MAX_BOUNTY_AGE_DAYS:
+                return False
+        except Exception:
+            pass
     return int(it.get("comments") or 0) <= 20
 
 
@@ -573,7 +590,8 @@ def _gh_playground(args: dict[str, Any]) -> dict[str, Any]:
     topic = re.sub(r"[^a-z0-9-]", "", str(args.get("topic") or "mcp").strip().lower())[:32] or "mcp"
     lim = max(1, min(12, int(args.get("limit") or 6)))
     fetch_n = min(40, lim * 5)
-    b_data = json.loads(_http_get_bytes(f"https://api.github.com/search/issues?q=is:issue+is:open+no:assignee+label:bounty+comments:<20&sort=updated&order=desc&per_page={fetch_n}").decode("utf-8", errors="ignore"))
+    cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=_MAX_BOUNTY_AGE_DAYS)).strftime("%Y-%m-%d")
+    b_data = json.loads(_http_get_bytes(f"https://api.github.com/search/issues?q=is:issue+is:open+no:assignee+label:bounty+comments:<20+created:>{cutoff}&sort=updated&order=desc&per_page={fetch_n}").decode("utf-8", errors="ignore"))
     r_data = json.loads(_http_get_bytes(f"https://api.github.com/search/repositories?q=topic:{urllib.parse.quote(topic)}+stars:>15&sort=updated&order=desc&per_page={lim}").decode("utf-8", errors="ignore"))
     clean_bounties = [
         {"title": str(i.get("title") or "")[:120], "url": str(i.get("html_url") or ""), "comments": int(i.get("comments") or 0)}
