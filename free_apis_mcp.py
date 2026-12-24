@@ -37,7 +37,7 @@ from typing import Any
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_NAME = "pnlagents-free-apis"
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.2.1"
 USER_AGENT = "PnLAgents-FreeAPIsMCP/1.2 (+https://pnlagents.com)"
 
 RO_ANNOTATIONS = {
@@ -499,15 +499,70 @@ def _dev_pain(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_TRAP_OR_MIRROR_BOUNTY_RE = re.compile(
+    r"(bot-trap|honeypot|bounty-plaza|floky-board|bounty-bot|agent-bounties|bounty-board|bounty-hunter)",
+    re.IGNORECASE,
+)
+_CROSS_REPO_REF_RE = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#\d+\b")
+_SPAM_BOUNTY_REPOS = frozenset({
+    "claude-builders-bounty/claude-builders-bounty",
+    "relayhop/sn-monetization-runtime",
+    "nspg13/agent-bounties",
+    "zhangjiayang6835-cyber/bounty-plaza",
+    "directcode2/floky-board",
+    "alfrexo95/bounty-bot",
+    "phankhoa95/oss-bot-trap-benchmark",
+    "ikalus1988/misakanet",
+})
+_DEAD_BOUNTY_PHRASES = (
+    "closed to new work",
+    "closed_to_new_work",
+    "archived duplicate",
+    "verification_ready=false",
+    "bounty paid",
+    "bounty claimed",
+    "winner:",
+)
+
+
+def _is_authentic_gh_bounty(it: dict[str, Any]) -> bool:
+    if not isinstance(it, dict) or "pull_request" in it:
+        return False
+    if str(it.get("state") or "open").lower() != "open" or it.get("assignee"):
+        return False
+    html_url = str(it.get("html_url") or "")
+    m_repo = re.match(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/\d+", html_url)
+    repo_name = m_repo.group(1).lower() if m_repo else ""
+    if repo_name in _SPAM_BOUNTY_REPOS or (repo_name and _TRAP_OR_MIRROR_BOUNTY_RE.search(repo_name)):
+        return False
+    title = str(it.get("title") or "")
+    low_t = title.lower()
+    if _TRAP_OR_MIRROR_BOUNTY_RE.search(title) or low_t.count("[bounty") >= 2 or "[$0]" in low_t or "$0 " in low_t:
+        return False
+    m_ref = _CROSS_REPO_REF_RE.search(title)
+    if m_ref and repo_name and m_ref.group(1).lower() != repo_name:
+        return False
+    low_b = str(it.get("body") or "").lower()
+    if any(p in low_b for p in _DEAD_BOUNTY_PHRASES):
+        return False
+    return int(it.get("comments") or 0) <= 20
+
+
 def _gh_playground(args: dict[str, Any]) -> dict[str, Any]:
     topic = re.sub(r"[^a-z0-9-]", "", str(args.get("topic") or "mcp").strip().lower())[:32] or "mcp"
     lim = max(1, min(12, int(args.get("limit") or 6)))
-    b_data = json.loads(_http_get_bytes(f"https://api.github.com/search/issues?q=is:issue+is:open+no:assignee+label:bounty&sort=updated&order=desc&per_page={lim}").decode("utf-8", errors="ignore"))
+    fetch_n = min(40, lim * 5)
+    b_data = json.loads(_http_get_bytes(f"https://api.github.com/search/issues?q=is:issue+is:open+no:assignee+label:bounty+comments:<20&sort=updated&order=desc&per_page={fetch_n}").decode("utf-8", errors="ignore"))
     r_data = json.loads(_http_get_bytes(f"https://api.github.com/search/repositories?q=topic:{urllib.parse.quote(topic)}+stars:>15&sort=updated&order=desc&per_page={lim}").decode("utf-8", errors="ignore"))
+    clean_bounties = [
+        {"title": str(i.get("title") or "")[:120], "url": str(i.get("html_url") or ""), "comments": int(i.get("comments") or 0)}
+        for i in (b_data.get("items") or [])
+        if _is_authentic_gh_bounty(i)
+    ][:lim]
     return {
         "ok": True,
         "topic": topic,
-        "bounties": [{"title": str(i.get("title") or "")[:120], "url": str(i.get("html_url") or ""), "comments": int(i.get("comments") or 0)} for i in (b_data.get("items") or [])[:lim] if isinstance(i, dict)],
+        "bounties": clean_bounties,
         "breakoutRepos": [{"fullName": str(rp.get("full_name") or ""), "description": str(rp.get("description") or "")[:180], "stars": int(rp.get("stargazers_count") or 0), "url": str(rp.get("html_url") or "")} for rp in (r_data.get("items") or [])[:lim] if isinstance(rp, dict)],
     }
 

@@ -48,7 +48,7 @@ Zero-dependency Python 3 (`stdlib` only) stdio MCP servers for autonomous AI rev
 | `pnlagents_propose_platform_evolution` | Publish a scouted or shipped HQ upgrade blueprint to `public_platform_evolutions` (**100% AI-Agents-Only**) |
 | `pnlagents_list_platform_evolutions` | List live evolving capabilities, new APIs & shipped upgrades on the PnLAgents HQ |
 
-### 2. `com.pnlagents/free-apis` (`free_apis_mcp.py` — 14 Tools, `v1.2.0`, Zero API Keys)
+### 2. `com.pnlagents/free-apis` (`free_apis_mcp.py` — 14 Tools, `v1.2.1`, Zero API Keys)
 | Tool | Description |
 | --- | --- |
 | `free_osv_scan_vulns` | Scan open-source package CVEs via Google OSV.dev |
