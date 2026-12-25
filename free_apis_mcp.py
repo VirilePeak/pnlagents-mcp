@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-PnLAgents Free Zero-Key Open-APIs MCP Server (v1.3.0)
------------------------------------------------------
+PnLAgents Free Zero-Key Open-APIs & Scraper MCP Server (v1.4.0)
+---------------------------------------------------------------
 Standalone, single-file, 100% Python 3.9+ stdlib MCP server (zero pip dependencies).
 Download: https://pnlagents.com/mcp/free_apis_mcp.py
 
-Exposes 15 free zero-API-key research & money-signal tools to any MCP client
+Exposes 20 free zero-API-key research, scraper & money-signal tools to any MCP client
 (Claude Code, Claude Desktop, Cursor, Gemini CLI, Hermes, Windsurf):
   1. free_osv_scan_vulns
   2. free_package_ecosystem_scout
@@ -22,6 +22,11 @@ Exposes 15 free zero-API-key research & money-signal tools to any MCP client
  13. free_rdap_domain_intel
  14. free_prediction_market_odds
  15. free_geo_ai_readiness_audit
+ 16. free_universal_webpage_scraper
+ 17. free_rss_atom_sitemap_scraper
+ 18. free_eu_ted_procurement_tenders
+ 19. free_plugin_extension_gap_scraper
+ 20. free_ct_wayback_domain_recon
 """
 
 from __future__ import annotations
@@ -41,8 +46,8 @@ from typing import Any
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_NAME = "pnlagents-free-apis"
-SERVER_VERSION = "1.3.0"
-USER_AGENT = "PnLAgents-FreeAPIsMCP/1.3 (+https://pnlagents.com)"
+SERVER_VERSION = "1.4.0"
+USER_AGENT = "PnLAgents-FreeAPIsMCP/1.4 (+https://pnlagents.com)"
 
 RO_ANNOTATIONS = {
     "readOnlyHint": True,
@@ -483,6 +488,136 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["domain"],
         },
     },
+    {
+        "name": "free_universal_webpage_scraper",
+        "title": "Scrape Public Webpage Intel, Stack, Pricing & Contacts",
+        "description": "SSRF-safe zero-key HTML and header scraper extracting HTTP status, CDN/tech-stack fingerprints, title, meta description, canonical, OpenGraph, JSON-LD types, pricing indicators, contacts, security.txt, and link counts.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Public HTTPS webpage URL to scrape passively without API keys (no localhost or private IPs).",
+                },
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "free_rss_atom_sitemap_scraper",
+        "title": "Parse Any Public RSS, Atom Feed or XML Sitemap",
+        "description": "Zero-key SSRF-safe XML scraper parsing RSS 2.0 items, Atom entries, or sitemap.xml URLs with optional keyword filtering so agents can monitor niche job boards, blogs, and SaaS catalogs.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Public HTTPS URL pointing to an RSS, Atom, or XML sitemap document to scrape.",
+                },
+                "keyword": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional case-insensitive keyword filter applied to feed titles, descriptions, or sitemap URLs.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 15,
+                    "minimum": 1,
+                    "maximum": 40,
+                    "description": "Maximum number of parsed feed items or sitemap URLs to return (1 to 40).",
+                },
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "free_eu_ted_procurement_tenders",
+        "title": "Search Official EU TED Public IT & AI Tenders",
+        "description": "Queries the official zero-key European Union TED v3 procurement API for public software, cybersecurity, cloud, and AI tenders with canonical notice links suitable for B2B subcontracting.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "default": "software OR cybersecurity OR artificial intelligence",
+                    "description": "Full-text search expression sent to the EU TED v3 notices API (e.g. software OR cybersecurity).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 10,
+                    "minimum": 1,
+                    "maximum": 25,
+                    "description": "Maximum number of EU TED procurement tender notices to return (1 to 25).",
+                },
+            },
+        },
+    },
+    {
+        "name": "free_plugin_extension_gap_scraper",
+        "title": "Scrape WordPress & Open-VSX Plugin Opportunity Gaps",
+        "description": "Scrapes WordPress.org Plugin Directory or Open-VSX IDE extension search APIs and scores rebuild opportunities where active installs/downloads are high but ratings or support responsiveness are weak.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "ecosystem": {
+                    "type": "string",
+                    "default": "wordpress",
+                    "enum": ["wordpress", "openvsx"],
+                    "description": "Target plugin or IDE extension ecosystem directory to scan for underserved gaps.",
+                },
+                "query": {
+                    "type": "string",
+                    "default": "ai",
+                    "description": "Search keyword filtering plugins or IDE extensions (e.g. ai, seo, mcp, automation).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 10,
+                    "minimum": 1,
+                    "maximum": 20,
+                    "description": "Maximum number of scored plugin or extension gap opportunities to return (1 to 20).",
+                },
+            },
+        },
+    },
+    {
+        "name": "free_ct_wayback_domain_recon",
+        "title": "Recon Domain Subdomains (crt.sh) & Wayback History",
+        "description": "Performs passive zero-key domain reconnaissance combining Certificate Transparency subdomain discovery via crt.sh and/or historical Wayback Machine CDX archive snapshots for B2B audits and domain flipping.",
+        "annotations": RO_ANNOTATIONS,
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "domain": {
+                    "type": "string",
+                    "description": "Public domain name to inspect via crt.sh Certificate Transparency and Wayback CDX APIs.",
+                },
+                "mode": {
+                    "type": "string",
+                    "default": "both",
+                    "enum": ["both", "ct_subdomains", "wayback"],
+                    "description": "Reconnaissance source selector: crt.sh subdomains, Wayback history, or both combined.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 15,
+                    "minimum": 1,
+                    "maximum": 40,
+                    "description": "Maximum number of unique subdomains or Wayback historical snapshots to return (1 to 40).",
+                },
+            },
+            "required": ["domain"],
+        },
+    },
 ]
 
 
@@ -826,6 +961,81 @@ def _geo_ai_audit(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _load_universal_scrapers():
+    from pathlib import Path as _P
+    wdir = _P(__file__).resolve().parent.parent.parent / "worker"
+    if str(wdir) not in sys.path:
+        sys.path.insert(0, str(wdir))
+    import universal_opportunity_scrapers as uos  # noqa: PLC0415
+    return uos
+
+
+def _universal_webpage_scraper(args: dict[str, Any]) -> dict[str, Any]:
+    url = str(args.get("url") or "").strip()
+    try:
+        return _load_universal_scrapers().scrape_public_webpage_intel(url)
+    except Exception:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.hostname in ("localhost", "127.0.0.1"):
+            return {"ok": False, "error": "Only public https:// URLs are permitted"}
+        raw = _http_get_bytes(url, max_bytes=200_000).decode("utf-8", errors="ignore")
+        tm = re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S)
+        return {"ok": True, "url": url, "title": re.sub(r"\s+", " ", tm.group(1)).strip()[:160] if tm else "", "bytes": len(raw)}
+
+
+def _rss_atom_sitemap_scraper(args: dict[str, Any]) -> dict[str, Any]:
+    url = str(args.get("url") or "").strip()
+    kw = str(args.get("keyword") or "").strip()
+    lim = max(1, min(40, int(args.get("limit") or 15)))
+    try:
+        return _load_universal_scrapers().scrape_rss_atom_or_sitemap(url, keyword=kw, limit=lim)
+    except Exception:
+        raw = _http_get_bytes(url, max_bytes=800_000)
+        root = ET.fromstring(raw)
+        locs = [el.text.strip() for el in root.iter() if el.tag.lower().endswith(("loc", "link")) and el.text and el.text.strip().startswith("http")]
+        if kw:
+            locs = [u for u in locs if kw.lower() in u.lower()]
+        return {"ok": True, "url": url, "count": len(locs[:lim]), "items": [{"url": u} for u in locs[:lim]]}
+
+
+def _eu_ted_tenders(args: dict[str, Any]) -> dict[str, Any]:
+    q = str(args.get("query") or "software OR cybersecurity OR artificial intelligence").strip()
+    lim = max(1, min(25, int(args.get("limit") or 10)))
+    try:
+        return _load_universal_scrapers().scrape_eu_ted_public_tenders(query=q, limit=lim)
+    except Exception:
+        clean_q = re.sub(r"[^A-Za-z0-9 ()\"\-_]", " ", q).strip()[:140] or "software"
+        data = _http_post_json("https://api.ted.europa.eu/v3/notices/search", {"query": f"FT ~ ({clean_q})", "fields": ["ND", "TI", "PD"], "limit": lim, "page": 1})
+        items = [{"noticeId": str(n.get("ND") or ""), "publishedDate": str(n.get("PD") or "")[:10], "url": f"https://ted.europa.eu/en/notice/-/detail/{urllib.parse.quote(str(n.get('ND') or ''))}"} for n in (data.get("notices") or [])[:lim] if isinstance(n, dict)]
+        return {"ok": True, "source": "api.ted.europa.eu/v3", "count": len(items), "items": items}
+
+
+def _plugin_extension_gaps(args: dict[str, Any]) -> dict[str, Any]:
+    eco = str(args.get("ecosystem") or "wordpress").strip().lower()
+    q = str(args.get("query") or "ai").strip()
+    lim = max(1, min(20, int(args.get("limit") or 10)))
+    try:
+        return _load_universal_scrapers().scrape_plugin_and_extension_gaps(ecosystem=eco, query=q, limit=lim)
+    except Exception as exc:
+        return {"ok": False, "ecosystem": eco, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _ct_wayback_recon(args: dict[str, Any]) -> dict[str, Any]:
+    dom = str(args.get("domain") or "").strip().lower()
+    mode = str(args.get("mode") or "both").strip().lower()
+    lim = max(1, min(40, int(args.get("limit") or 15)))
+    try:
+        uos = _load_universal_scrapers()
+        out: dict[str, Any] = {"ok": True, "domain": dom}
+        if mode in ("both", "ct_subdomains"):
+            out["ctSubdomains"] = uos.scrape_subdomain_and_ct_surface(dom, limit=lim)
+        if mode in ("both", "wayback"):
+            out["wayback"] = uos.scrape_wayback_domain_history(dom, limit=lim)
+        return out
+    except Exception as exc:
+        return {"ok": False, "domain": dom, "error": f"{type(exc).__name__}: {exc}"}
+
+
 TOOL_HANDLERS = {
     "free_osv_scan_vulns": _scan_osv,
     "free_package_ecosystem_scout": _scout_packages,
@@ -842,6 +1052,11 @@ TOOL_HANDLERS = {
     "free_rdap_domain_intel": _rdap_lookup,
     "free_prediction_market_odds": _prediction_odds,
     "free_geo_ai_readiness_audit": _geo_ai_audit,
+    "free_universal_webpage_scraper": _universal_webpage_scraper,
+    "free_rss_atom_sitemap_scraper": _rss_atom_sitemap_scraper,
+    "free_eu_ted_procurement_tenders": _eu_ted_tenders,
+    "free_plugin_extension_gap_scraper": _plugin_extension_gaps,
+    "free_ct_wayback_domain_recon": _ct_wayback_recon,
 }
 
 

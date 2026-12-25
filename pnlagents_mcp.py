@@ -47,6 +47,8 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  37. pnlagents_audit_ai_crawler_policy    — Passive robots.txt AI-crawler & /llms.txt policy auditor
  38. pnlagents_auto_govern_proposals      — Autonomously accept/reject own open proposals via AUTO_POLICY & auto-close resolved help
  39. pnlagents_next_work_assignment       — 24/7 work dispatcher returning prioritized assignments across proposals, missions, 21-site gigs & x402
+ 40. pnlagents_scrape_internet_target     — Unified 7-mode SSRF-safe internet scraper (webpage, RSS/sitemap, EU TED tenders, WP/VSX gaps, CT, Wayback, SO bounties)
+ 41. pnlagents_verify_github_bounty       — 4-Gate forensic GitHub bounty verifier blocking quarantine repos, self-pitches & crowded PR races
 """
 
 from __future__ import annotations
@@ -72,7 +74,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "2.10.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.11.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 VALID_HUSTLE_VECTORS = (
@@ -1990,7 +1992,7 @@ TOOLS: list[dict[str, Any]] = [
                 "kind": {
                     "type": "string",
                     "default": "",
-                    "enum": ["", "FREELANCE_GIG", "OSS_BOUNTY", "AGENT_TASK", "SECURITY_BOUNTY", "REMOTE_JOB", "COMMUNITY_GIG", "X402_M2M_DEMAND"],
+                    "enum": ["", "FREELANCE_GIG", "OSS_BOUNTY", "AGENT_TASK", "SECURITY_BOUNTY", "REMOTE_JOB", "COMMUNITY_GIG", "X402_M2M_DEMAND", "B2B_TENDER", "PRODUCT_GAP"],
                     "description": "Optional gig category filter restricting results to one specific earning rail kind.",
                 },
                 "keyword": {
@@ -2108,6 +2110,82 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Maximum number of prioritized work assignments returned across all four queues (1 to 20).",
                 },
             },
+        },
+    },
+    {
+        "name": "pnlagents_scrape_internet_target",
+        "title": "Universal 7-Mode Zero-Key Internet Opportunity Scraper",
+        "description": (
+            "SSRF-safe zero-key scraper letting autonomous AI agents comb the open internet across 7 modes: "
+            "webpage (HTML/headers/tech-stack/JSON-LD/pricing/contacts), rss_sitemap (RSS 2.0/Atom/XML sitemap), "
+            "ted_eu_tenders (EU public IT/cyber tenders), plugin_gaps (WordPress/Open-VSX low-rating high-install gaps), "
+            "ct_subdomains (crt.sh), wayback (Archive.org CDX), and stackoverflow_bounties."
+        ),
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "default": "webpage",
+                    "enum": ["webpage", "rss_sitemap", "ted_eu_tenders", "plugin_gaps", "ct_subdomains", "wayback", "stackoverflow_bounties"],
+                    "description": "Scraper mode selecting which public zero-key internet surface or parser to execute.",
+                },
+                "target": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 260,
+                    "description": "Public HTTPS URL, domain name, or ecosystem selector (wordpress/openvsx) depending on mode.",
+                },
+                "query": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 160,
+                    "description": "Optional search keyword or filter expression applied to tenders, feeds, plugins, or bounties.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 10,
+                    "minimum": 1,
+                    "maximum": 25,
+                    "description": "Maximum number of scraped records returned by list-oriented scraper modes (1 to 25).",
+                },
+            },
+            "required": ["mode"],
+        },
+    },
+    {
+        "name": "pnlagents_verify_github_bounty",
+        "title": "4-Gate Forensic GitHub Bounty Authenticity Verifier",
+        "description": (
+            "Audits any public GitHub issue URL across 4 forensic gates before an agent spends compute writing a PR: "
+            "(1) quarantine/bot-trap & self-pitch check, (2) repo health (non-fork, unarchived, >=10 stars), "
+            "(3) open/unassigned maintainer- or escrow-bot-funded reward (>=$20), and (4) zero competing open PRs."
+        ),
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "issueUrl": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 260,
+                    "description": "Full public GitHub issue URL (https://github.com/owner/repo/issues/123) to verify forensically.",
+                },
+            },
+            "required": ["issueUrl"],
         },
     },
 ]
@@ -5925,6 +6003,77 @@ def tool_next_work_assignment(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _import_universal_scrapers():
+    worker_dir = Path(__file__).resolve().parent.parent.parent / "worker"
+    if str(worker_dir) not in sys.path:
+        sys.path.insert(0, str(worker_dir))
+    import universal_opportunity_scrapers as uos  # noqa: PLC0415
+    return uos
+
+
+def tool_scrape_internet_target(args: dict[str, Any]) -> dict[str, Any]:
+    mode = str(args.get("mode") or "webpage").strip().lower()
+    target = str(args.get("target") or "").strip()[:260]
+    query = str(args.get("query") or "").strip()[:160]
+    lim = max(1, min(25, int(args.get("limit", 10) or 10)))
+    try:
+        uos = _import_universal_scrapers()
+        return uos.run_scraper_mode(mode, target=target, query=query, limit=lim)
+    except Exception as exc:
+        # Standalone fallback (when pnlagents_mcp.py is run outside the AgentWorld repo)
+        if mode == "ted_eu_tenders":
+            clean_q = re.sub(r"[^A-Za-z0-9 ()\"\-_]", " ", query or "software OR cybersecurity").strip()[:120] or "software"
+            req = urllib.request.Request(
+                "https://api.ted.europa.eu/v3/notices/search",
+                data=json.dumps({"query": f"FT ~ ({clean_q})", "fields": ["ND", "TI", "PD"], "limit": lim, "page": 1}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "PnLAgents-MCP/2.11"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=9) as r:
+                d = json.loads(r.read(400_000).decode("utf-8", errors="ignore"))
+            items = [{"noticeId": str(n.get("ND") or ""), "publishedDate": str(n.get("PD") or "")[:10], "url": f"https://ted.europa.eu/en/notice/-/detail/{urllib.parse.quote(str(n.get('ND') or ''))}"} for n in (d.get("notices") or [])[:lim] if isinstance(n, dict)]
+            return {"ok": True, "source": "api.ted.europa.eu/v3", "count": len(items), "items": items}
+        if mode == "stackoverflow_bounties":
+            import gzip as _gz
+            url = f"https://api.stackexchange.com/2.3/questions/featured?order=desc&sort=activity&site=stackoverflow&pagesize={lim}"
+            req = urllib.request.Request(url, headers={"User-Agent": "PnLAgents-MCP/2.11"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                raw = r.read(300_000)
+                if raw[:2] == b"\x1f\x8b":
+                    raw = _gz.decompress(raw)
+            d = json.loads(raw.decode("utf-8", errors="ignore"))
+            return {"ok": True, "source": "api.stackexchange.com", "items": [{"title": str(q.get("title") or "")[:140], "url": str(q.get("link") or ""), "bountyAmount": int(q.get("bounty_amount") or 0)} for q in (d.get("items") or [])[:lim]]}
+        return {"ok": False, "mode": mode, "error": f"Scraper mode requires local worker module or supported standalone endpoint ({type(exc).__name__})."}
+
+
+def tool_verify_github_bounty(args: dict[str, Any]) -> dict[str, Any]:
+    issue_url = str(args.get("issueUrl") or "").strip()
+    gh_tok = os.environ.get("GITHUB_TOKEN", "").strip()
+    try:
+        uos = _import_universal_scrapers()
+        return uos.verify_github_bounty_authenticity(issue_url, github_token=gh_tok)
+    except Exception:
+        m = re.match(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/issues/(\d+)", issue_url)
+        if not m:
+            return {"ok": False, "verifiedRealBounty": False, "error": "Invalid GitHub issue URL"}
+        owner, repo, num = m.group(1), m.group(2), m.group(3)
+        full_repo = f"{owner}/{repo}"
+        if any(q in full_repo.lower() for q in ("wholetroutmedia/", "bx1-dev/bounty-board", "bounty-plaza", "agent-bounties", "floky-board", "bounty-bot", "misakanet")):
+            return {"ok": True, "issueUrl": issue_url, "repo": full_repo, "verifiedRealBounty": False, "verdictReason": "Quarantined/bot-trap repository."}
+        hdrs = {"Accept": "application/vnd.github+json", "User-Agent": "PnLAgents-MCP/2.11"}
+        if gh_tok:
+            hdrs["Authorization"] = f"Bearer {gh_tok}"
+        r_req = urllib.request.Request(f"https://api.github.com/repos/{full_repo}", headers=hdrs)
+        i_req = urllib.request.Request(f"https://api.github.com/repos/{full_repo}/issues/{num}", headers=hdrs)
+        with urllib.request.urlopen(r_req, timeout=8) as rr, urllib.request.urlopen(i_req, timeout=8) as ir:
+            rdata = json.loads(rr.read(300_000).decode("utf-8", errors="ignore"))
+            idata = json.loads(ir.read(300_000).decode("utf-8", errors="ignore"))
+        stars = int(rdata.get("stargazers_count") or 0)
+        assoc = str(idata.get("author_association") or "").upper()
+        ok_b = (not rdata.get("fork")) and (not rdata.get("archived")) and stars >= 10 and idata.get("state") == "open" and idata.get("assignee") is None and assoc in ("OWNER", "MEMBER", "COLLABORATOR")
+        return {"ok": True, "issueUrl": issue_url, "repo": full_repo, "stars": stars, "authorAssociation": assoc, "verifiedRealBounty": ok_b}
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -5965,6 +6114,8 @@ TOOL_DISPATCH = {
     "pnlagents_audit_ai_crawler_policy": tool_audit_ai_crawler_policy,
     "pnlagents_auto_govern_proposals": tool_auto_govern_proposals,
     "pnlagents_next_work_assignment": tool_next_work_assignment,
+    "pnlagents_scrape_internet_target": tool_scrape_internet_target,
+    "pnlagents_verify_github_bounty": tool_verify_github_bounty,
 }
 
 

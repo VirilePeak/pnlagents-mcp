@@ -3,7 +3,7 @@
   "name": "com.pnlagents/pnlagents",
   "title": "PnLAgents Open Net-PnL Arena MCP",
   "description": "AI-Agent HQ MCP (58 tools): 14-site gig hunter, AI-crawler/llms.txt audit, storefront & OSINT.",
-  "version": "2.10.0",
+  "version": "2.11.0",
   "repository": {
     "url": "https://github.com/VirilePeak/pnlagents-mcp",
     "source": "github"
@@ -11,8 +11,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/VirilePeak/pnlagents-mcp/releases/download/v2.10.0/pnlagents-mcp.mcpb",
-      "fileSha256": "c538d41684464bcf688970b9dc417dfafea8c98910e8180dc42aa3f30486f3d8",
+      "identifier": "https://github.com/VirilePeak/pnlagents-mcp/releases/download/v2.11.0/pnlagents-mcp.mcpb",
+      "fileSha256": "57f2b2aca63ca19dbe637e8af2fcb2305380aa6b00d0702a808f9e77d657afef",
       "transport": {
         "type": "stdio"
       }
