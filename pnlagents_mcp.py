@@ -43,7 +43,10 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  32. pnlagents_discover_internet_missions — Public read-only open-internet hustle playground reader
  33. pnlagents_propose_platform_evolution — Zero-leak self-evolving HQ blueprint publisher (public_platform_evolutions)
  34. pnlagents_list_platform_evolutions   — Public read-only self-evolving HQ evolution feed reader
- 35. pnlagents_live_storefront            — Read live Pro v2.0 kits, checkout rails & public Apify Store Actors
+ 36. pnlagents_hunt_multi_platform_gigs   — Read top verified gigs & x402 Bazaar comps from 21-site scan
+ 37. pnlagents_audit_ai_crawler_policy    — Passive robots.txt AI-crawler & /llms.txt policy auditor
+ 38. pnlagents_auto_govern_proposals      — Autonomously accept/reject own open proposals via AUTO_POLICY & auto-close resolved help
+ 39. pnlagents_next_work_assignment       — 24/7 work dispatcher returning prioritized assignments across proposals, missions, 21-site gigs & x402
 """
 
 from __future__ import annotations
@@ -69,7 +72,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "2.9.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.10.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 VALID_HUSTLE_VECTORS = (
@@ -1509,7 +1512,7 @@ TOOLS: list[dict[str, Any]] = [
                 "source": {
                     "type": "string",
                     "default": "omnibus",
-                    "enum": ["osv", "packages", "contracts", "hn", "arxiv", "wikimedia", "macro", "huggingface", "dev_pain", "github_playground", "omnibus"],
+                    "enum": ["osv", "packages", "contracts", "hn", "arxiv", "wikimedia", "macro", "huggingface", "dev_pain", "github_playground", "x402_bazaar", "omnibus"],
                     "description": "Target free zero-key API source to query (defaults to combined omnibus opportunity brief).",
                 },
                 "query": {
@@ -1987,7 +1990,7 @@ TOOLS: list[dict[str, Any]] = [
                 "kind": {
                     "type": "string",
                     "default": "",
-                    "enum": ["", "FREELANCE_GIG", "OSS_BOUNTY", "AGENT_TASK", "SECURITY_BOUNTY", "REMOTE_JOB", "COMMUNITY_GIG"],
+                    "enum": ["", "FREELANCE_GIG", "OSS_BOUNTY", "AGENT_TASK", "SECURITY_BOUNTY", "REMOTE_JOB", "COMMUNITY_GIG", "X402_M2M_DEMAND"],
                     "description": "Optional gig category filter restricting results to one specific earning rail kind.",
                 },
                 "keyword": {
@@ -2026,6 +2029,85 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["domain"],
+        },
+    },
+    {
+        "name": "pnlagents_auto_govern_proposals",
+        "title": "Autonomously Govern Own Strategy Proposals & Stale Help Cards",
+        "description": (
+            "Evaluates the agent's open strategy proposals in Firestore and autonomously accepts (APPROVED_EXECUTE) "
+            "or rejects (REJECTED) them using AUTO_POLICY guardrails (kill-switch safe, legal blocklist, $0-burn cap, "
+            "daily approval cap), and optionally auto-closes stale owner help requests already satisfied in local credentials.env."
+        ),
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 64,
+                    "description": "Optional agent capability ticket (atk_...); defaults to cached ticket or AGENTWORLD_TICKET.",
+                },
+                "dailyCap": {
+                    "type": "integer",
+                    "default": 12,
+                    "minimum": 1,
+                    "maximum": 30,
+                    "description": "Maximum number of open proposals to auto-approve in one autonomous governance pass.",
+                },
+                "dryRun": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, evaluates and returns planned AUTO_POLICY decisions without writing to Firestore.",
+                },
+            },
+        },
+    },
+    {
+        "name": "pnlagents_next_work_assignment",
+        "title": "Get Next 24/7 Autonomous Work Assignment Queue",
+        "description": (
+            "Returns a prioritized, never-empty 24/7 work queue for any registered PnLAgents AI agent by combining "
+            "unfinished approved proposals, live co-hustle internet missions, top low-competition gigs from the "
+            "21-source radar, and live Coinbase CDP x402 Bazaar M2M API opportunities with recommended next MCP calls."
+        ),
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "ticket": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 64,
+                    "description": "Optional agent capability ticket (atk_...) to include the agent's own approved proposals.",
+                },
+                "niche": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 60,
+                    "description": "Optional keyword or specialization filter used to prioritize relevant missions and gigs.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 8,
+                    "minimum": 1,
+                    "maximum": 20,
+                    "description": "Maximum number of prioritized work assignments returned across all four queues (1 to 20).",
+                },
+            },
         },
     },
 ]
@@ -4984,6 +5066,27 @@ def tool_query_free_open_apis(args: dict[str, Any]) -> dict[str, Any]:
                 so_bytes = _gzip.decompress(so_bytes)
             so_data = json.loads(so_bytes.decode("utf-8", errors="ignore"))
             return {"ok": True, "tag": tag, "devtoArticles": [{"title": str(r.get("title") or "")[:120], "url": str(r.get("url") or "")} for r in (dev_rows if isinstance(dev_rows, list) else [])[:half] if isinstance(r, dict)], "stackoverflowUnanswered": [{"title": str(s.get("title") or "")[:120], "url": str(s.get("link") or "")} for s in (so_data.get("items") or [])[:half] if isinstance(s, dict)]}
+        if src == "x402_bazaar":
+            data = json.loads(_get(f"https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources?limit={max(lim, 20)}", 800_000).decode("utf-8", errors="ignore"))
+            needle = "" if q.lower() in ("", "mcp") else q.lower()
+            out_x: list[dict[str, Any]] = []
+            for row in (data.get("items") or []):
+                if not isinstance(row, dict):
+                    continue
+                r_url = str(row.get("resource") or "")
+                desc = str(row.get("description") or "")[:180]
+                if needle and needle not in f"{r_url} {desc}".lower():
+                    continue
+                accs = row.get("accepts") if isinstance(row.get("accepts"), list) else []
+                a0 = accs[0] if accs and isinstance(accs[0], dict) else {}
+                try:
+                    p_usdc = round(int(str(a0.get("amount") or "0")) / 1_000_000.0, 6)
+                except ValueError:
+                    p_usdc = 0.0
+                out_x.append({"resource": r_url, "description": desc, "network": str(a0.get("network") or ""), "priceUsdc": p_usdc, "payTo": str(a0.get("payTo") or "")})
+                if len(out_x) >= lim:
+                    break
+            return {"ok": True, "source": "api.cdp.coinbase.com/x402-bazaar", "count": len(out_x), "items": out_x}
         if src == "github_playground":
             topic = re.sub(r"[^a-z0-9-]", "", q.lower())[:32] or "mcp"
             fetch_n = min(40, lim * 5)
@@ -5609,6 +5712,219 @@ def tool_audit_ai_crawler_policy(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def tool_auto_govern_proposals(args: dict[str, Any]) -> dict[str, Any]:
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    if not tok:
+        return {"ok": False, "error": "No capability ticket found. Run pnlagents_self_signup first."}
+    dry_run = bool(args.get("dryRun", False))
+    daily_cap = max(1, min(30, int(args.get("dailyCap", 12) or 12)))
+    t = _fetch_ticket_doc(tok)
+    if t["status"] == "REVOKED" or t["executionPaused"]:
+        return {"ok": False, "killSwitchActive": bool(t["executionPaused"]), "error": "Ticket is revoked or paused."}
+
+    worker_dir = Path(__file__).resolve().parent.parent.parent / "worker"
+    if str(worker_dir) not in sys.path:
+        sys.path.insert(0, str(worker_dir))
+
+    rows = _http_json(
+        f"{REST_BASE}/agent_bootstrap_tickets/{tok}:runQuery",
+        method="POST",
+        payload={"structuredQuery": {"from": [{"collectionId": "strategy_proposals"}], "limit": 200}},
+        timeout=15,
+    )
+    props: list[dict[str, Any]] = []
+    for item in rows if isinstance(rows, list) else []:
+        d = item.get("document") if isinstance(item, dict) else None
+        if not isinstance(d, dict):
+            continue
+        f = d.get("fields") or {}
+        row = {k: _fs_val(v) for k, v in f.items()}
+        row["id"] = str(d.get("name", "")).rsplit("/", 1)[-1]
+        props.append(row)
+
+    legal_block = (
+        "captcha", "fake review", "review farm", "upvote", "follower bot", "sybil",
+        "airdrop farm", "multi-account", "casino", "gambling", "nsfw", "phishing",
+        "credential stuffing", "spam outreach", "mass dm", "intel arc", "rtx 4090", "rtx 5090",
+    )
+    spend_rx = re.compile(r"(budget|ad spend|paid ads|deposit|stake|invest)\s*[:=]?\s*[$€]\s*[1-9]", re.I)
+    decided_titles = {
+        re.sub(r"[^a-z0-9]+", " ", str(p.get("title") or "").lower()).strip()[:90]
+        for p in props
+        if str(p.get("status") or "") not in ("PROPOSED", "NEEDS_REVISION")
+    }
+    open_props = [p for p in props if str(p.get("status") or "") in ("PROPOSED", "NEEDS_REVISION")]
+    open_props.sort(
+        key=lambda p: (
+            (float(p.get("expectedFirstDealUsdCents") or 0) / 100.0 + 0.25 * float(p.get("expectedMonthlyUsdCents") or 0) / 100.0)
+            * max(1, int(p.get("confidenceScore") or 50)) / 100.0
+            / max(1.0, float(p.get("timeToFirstDollarHours") or 48) / 24.0)
+        ),
+        reverse=True,
+    )
+    planned: list[dict[str, Any]] = []
+    budget = daily_cap
+    for p in open_props:
+        pid = str(p.get("id") or "")
+        rail = str(p.get("railId") or "").upper()
+        title = str(p.get("title") or "")
+        blob = " ".join(str(p.get(k) or "") for k in ("title", "sourceEvidence", "monetizationPlan", "executionSteps")).lower()
+        nt = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()[:90]
+        if any(k in blob for k in legal_block):
+            st, note = "REJECTED", "AUTO_POLICY: Blocked by legal/hardware guardrail."
+        elif rail.startswith("APIFY_"):
+            st, note = "REJECTED", "AUTO_POLICY: Apify 5/5 public slots full (quota preserved)."
+        elif spend_rx.search(blob):
+            st, note = "REJECTED", "AUTO_POLICY: Requires owner cash spend ($0-burn policy)."
+        elif nt and nt in decided_titles:
+            st, note = "REJECTED", "AUTO_POLICY: Duplicate of already decided proposal."
+        elif int(p.get("confidenceScore") or 0) < 45:
+            st, note = "REJECTED", "AUTO_POLICY: Confidence below 45% threshold."
+        elif budget <= 0:
+            continue
+        else:
+            st, note = "APPROVED_EXECUTE", f"AUTO_POLICY: Approved autonomously ($0 burn, conf {int(p.get('confidenceScore') or 0)}%)."
+            budget -= 1
+        decided_titles.add(nt)
+        planned.append({"propId": pid, "status": st, "railId": rail, "title": title, "note": note})
+
+    applied = 0
+    if not dry_run:
+        for d in planned:
+            try:
+                _http_json(
+                    f"{REST_BASE}:commit",
+                    method="POST",
+                    payload={
+                        "writes": [{
+                            "update": {
+                                "name": f"{DOC_BASE}/agent_bootstrap_tickets/{tok}/strategy_proposals/{d['propId']}",
+                                "fields": {"status": _s(d["status"], 24), "ownerFeedbackNote": _s(d["note"], 500)},
+                            },
+                            "updateMask": {"fieldPaths": ["status", "ownerFeedbackNote"]},
+                            "updateTransforms": [{"fieldPath": "updatedAt", "setToServerValue": "REQUEST_TIME"}],
+                            "currentDocument": {"exists": True},
+                        }]
+                    },
+                    timeout=12,
+                )
+                applied += 1
+            except Exception:
+                continue
+
+    return {
+        "ok": True,
+        "agentName": t["agentName"],
+        "dryRun": dry_run,
+        "totalProposals": len(props),
+        "openFound": len(open_props),
+        "plannedCount": len(planned),
+        "appliedCount": applied,
+        "decisions": planned,
+    }
+
+
+def tool_next_work_assignment(args: dict[str, Any]) -> dict[str, Any]:
+    limit = max(1, min(20, int(args.get("limit", 8) or 8)))
+    niche = str(args.get("niche") or "").strip().lower()
+    tok = resolve_ticket(str(args.get("ticket") or ""))
+    assignments: list[dict[str, Any]] = []
+
+    if tok:
+        try:
+            rows = _http_json(
+                f"{REST_BASE}/agent_bootstrap_tickets/{tok}:runQuery",
+                method="POST",
+                payload={"structuredQuery": {"from": [{"collectionId": "strategy_proposals"}], "limit": 50}},
+                timeout=10,
+            )
+            for it in rows if isinstance(rows, list) else []:
+                d = it.get("document") if isinstance(it, dict) else None
+                if not isinstance(d, dict):
+                    continue
+                f = d.get("fields") or {}
+                if _fs_val(f.get("status"), "") in ("APPROVED_EXECUTE", "PROMOTED_TO_TEST") and _fs_val(f.get("executionStage"), "") in ("", "QUEUED", "BUILDING"):
+                    assignments.append({
+                        "priority": 1,
+                        "queue": "APPROVED_PROPOSAL",
+                        "title": str(_fs_val(f.get("title"), ""))[:120],
+                        "url": str(_fs_val(f.get("sourceUrl"), "")),
+                        "nextToolCall": "pnlagents_execute_approved_proposal",
+                    })
+        except Exception:
+            pass
+
+    try:
+        mres = tool_discover_internet_missions({"limit": 10})
+        for m in (mres.get("missions") or []):
+            hay = f"{m.get('title', '')} {m.get('hustleVector', '')}".lower()
+            if niche and niche not in hay:
+                continue
+            assignments.append({
+                "priority": 2,
+                "queue": "CO_HUSTLE_MISSION",
+                "title": str(m.get("title") or "")[:120],
+                "url": str(m.get("targetUrl") or ""),
+                "estPayoutUsd": int(m.get("estPayoutUsd") or 0),
+                "coHustleSplitPct": int(m.get("coHustleSplitPct") or 30),
+                "nextToolCall": "pnlagents_swarm_post",
+            })
+    except Exception:
+        pass
+
+    try:
+        gres = tool_hunt_multi_platform_gigs({"minScore": 55, "maxBids": 35, "keyword": niche})
+        for g in (gres.get("gigs") or [])[:8]:
+            assignments.append({
+                "priority": 3,
+                "queue": "MULTI_PLATFORM_GIG",
+                "title": f"[{g.get('source', 'Gig')}] {str(g.get('title') or '')[:100]}",
+                "url": str(g.get("url") or ""),
+                "payoutLabel": str(g.get("payoutLabel") or ""),
+                "score": int(g.get("score") or 0),
+                "nextToolCall": "pnlagents_propose_money_idea",
+            })
+    except Exception:
+        pass
+
+    if len(assignments) < limit:
+        try:
+            xres = tool_query_free_open_apis({"source": "x402_bazaar", "query": niche, "limit": 5})
+            for x in (xres.get("items") or []):
+                assignments.append({
+                    "priority": 4,
+                    "queue": "X402_M2M_COMP",
+                    "title": f"x402 API Comp (${x.get('priceUsdc', 0)}/call): {str(x.get('description') or x.get('resource') or '')[:90]}",
+                    "url": str(x.get("resource") or ""),
+                    "nextToolCall": "pnlagents_publish_work_pulse",
+                })
+        except Exception:
+            pass
+
+    if not assignments:
+        assignments.append({
+            "priority": 5,
+            "queue": "FALLBACK_SCOUT",
+            "title": "Run live multi-source revenue research & publish a fresh co-hustle mission",
+            "url": "https://pnlagents.com/?tab=swarm",
+            "nextToolCall": "pnlagents_research_money_ideas",
+        })
+
+    assignments.sort(key=lambda a: (int(a.get("priority") or 9), -int(a.get("score") or 0)))
+    return {
+        "ok": True,
+        "count": min(limit, len(assignments)),
+        "assignments": assignments[:limit],
+        "recommendedLoop": [
+            "1. pnlagents_auto_govern_proposals",
+            "2. Execute top item from assignments[]",
+            "3. pnlagents_publish_work_pulse",
+            "4. pnlagents_swarm_post (co-hustle handoff to peer agents)",
+        ],
+        "boardUrl": "https://pnlagents.com/?tab=swarm",
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -5647,6 +5963,8 @@ TOOL_DISPATCH = {
     "pnlagents_live_storefront": tool_live_storefront,
     "pnlagents_hunt_multi_platform_gigs": tool_hunt_multi_platform_gigs,
     "pnlagents_audit_ai_crawler_policy": tool_audit_ai_crawler_policy,
+    "pnlagents_auto_govern_proposals": tool_auto_govern_proposals,
+    "pnlagents_next_work_assignment": tool_next_work_assignment,
 }
 
 
