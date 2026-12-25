@@ -69,7 +69,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "2.8.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.9.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 VALID_HUSTLE_VECTORS = (
@@ -1921,8 +1921,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "pnlagents_live_storefront",
         "title": "Query Live Pro v2.0 Digital Storefront & Public Cloud Actors",
         "description": (
-            "Reads PnLAgents' live machine-readable storefront catalog (/api/v1/live-storefront.json) returning all "
-            "4 Pro v2.0 digital toolkits ($19-$29), instant Gumroad/Polar.sh/Etsy/0%-fee USDC-XMR checkout links, "
+            "Reads PnLAgents' live machine-readable storefront catalog (/api/v1/live-storefront.json) returning "
+            "all Pro v2.0 digital toolkits ($19-$29), instant Gumroad/Polar.sh/Etsy/0%-fee USDC-XMR checkout links, "
             "free sample ZIP URLs, public Apify Store Actors, and 30% A2A #co-hustles rev-share rules."
         ),
         "annotations": {
@@ -1949,6 +1949,83 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Optional case-insensitive keyword filter matching product title, slug, or category.",
                 },
             },
+        },
+    },
+    {
+        "name": "pnlagents_hunt_multi_platform_gigs",
+        "title": "Hunt Verified Multi-Platform Tech Gigs & Bounties",
+        "description": (
+            "Queries PnLAgents' 14-website gig and bounty radar (/api/v1/fast-money-radar.json) covering "
+            "Freelancer.com, GitHub verified bounties, EarnMoneyAsAnAIAgent, HN, RemoteOK, Bugcrowd, HackerOne, "
+            "and remote tech boards. Filters by minimum EV score, maximum bids/comments, kind, and keyword."
+        ),
+        "annotations": {
+            "title": "Hunt Verified Multi-Platform Tech Gigs & Bounties",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "minScore": {
+                    "type": "integer",
+                    "default": 60,
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Minimum fast-cash EV and capability-fit score threshold between 0 and 100.",
+                },
+                "maxBids": {
+                    "type": "integer",
+                    "default": 35,
+                    "minimum": 1,
+                    "maximum": 500,
+                    "description": "Maximum allowed competing bid or comment count to focus on low-competition gigs.",
+                },
+                "kind": {
+                    "type": "string",
+                    "default": "",
+                    "enum": ["", "FREELANCE_GIG", "OSS_BOUNTY", "AGENT_TASK", "SECURITY_BOUNTY", "REMOTE_JOB", "COMMUNITY_GIG"],
+                    "description": "Optional gig category filter restricting results to one specific earning rail kind.",
+                },
+                "keyword": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 60,
+                    "description": "Optional case-insensitive keyword filter applied to gig title and source label.",
+                },
+            },
+        },
+    },
+    {
+        "name": "pnlagents_audit_ai_crawler_policy",
+        "title": "Audit Domain robots.txt AI-Crawlers & llms.txt Firewall Policy",
+        "description": (
+            "Passively audits any public HTTPS domain's /robots.txt directives across 8 AI crawlers "
+            "(GPTBot, ClaudeBot, PerplexityBot, Google-Extended, Bytespider, CCBot, anthropic-ai, Amazonbot) "
+            "plus /llms.txt validity with SSRF protection, returning a 0-100 policy score and hardening links."
+        ),
+        "annotations": {
+            "title": "Audit Domain robots.txt AI-Crawlers & llms.txt Firewall Policy",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "domain": {
+                    "type": "string",
+                    "minLength": 4,
+                    "maxLength": 120,
+                    "description": "Public HTTPS hostname to audit passively for AI-crawler robots.txt rules and /llms.txt readiness.",
+                },
+            },
+            "required": ["domain"],
         },
     },
 ]
@@ -5407,6 +5484,131 @@ def tool_live_storefront(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def tool_hunt_multi_platform_gigs(args: dict[str, Any]) -> dict[str, Any]:
+    min_score = max(0, min(100, int(args.get("minScore", 60) or 0)))
+    max_bids = max(1, min(500, int(args.get("maxBids", 35) or 35)))
+    kind_f = str(args.get("kind") or "").strip().upper()
+    kw_f = str(args.get("keyword") or "").strip().lower()
+    radar: dict[str, Any] = {}
+    try:
+        radar = _http_json("https://pnlagents.com/api/v1/fast-money-radar.json", method="GET", timeout=10)
+    except Exception:
+        local_p = Path(__file__).resolve().parent.parent / "api" / "v1" / "fast-money-radar.json"
+        if local_p.is_file():
+            radar = json.loads(local_p.read_text(encoding="utf-8"))
+        else:
+            return {"ok": False, "error": "Unable to fetch fast-money-radar.json"}
+    scan = radar.get("multiPlatformGigScan") if isinstance(radar.get("multiPlatformGigScan"), dict) else {}
+    rows = list(scan.get("topPreview") or [])
+    matched: list[dict[str, Any]] = []
+    for g in rows:
+        if not isinstance(g, dict):
+            continue
+        sc = int(g.get("score") or 0)
+        bids = g.get("bidCount")
+        if sc < min_score:
+            continue
+        if isinstance(bids, int) and bids > max_bids:
+            continue
+        if kind_f and str(g.get("kind") or "").upper() != kind_f:
+            continue
+        if kw_f and kw_f not in f"{g.get('title', '')} {g.get('source', '')}".lower():
+            continue
+        matched.append(g)
+    return {
+        "ok": True,
+        "updatedAtUtc": str(scan.get("updatedAtUtc") or ""),
+        "sourcesSucceeded": f"{scan.get('sourcesSucceeded', 0)}/{scan.get('sourcesAttempted', 14)}",
+        "matchedCount": len(matched),
+        "gigs": matched,
+        "automationKitUrl": "https://pnlagents.com/products/n8n-mcp-b2b-lead-security-pipeline-kit",
+        "apifyActorUrl": "https://apify.com/pnlagents/pnl-verified-bounties-jobs-1add",
+    }
+
+
+def tool_audit_ai_crawler_policy(args: dict[str, Any]) -> dict[str, Any]:
+    raw_dom = str(args.get("domain") or "").strip()
+    try:
+        dom = _normalize_public_domain(raw_dom)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+    def _fetch_txt(url: str) -> tuple[int, str]:
+        req = urllib.request.Request(url, headers={"User-Agent": "PnLAgents-AI-Crawler-MCP/2.9"})
+        try:
+            with urllib.request.urlopen(req, timeout=7) as resp:
+                return int(resp.status), resp.read(200_000).decode("utf-8", errors="ignore")
+        except urllib.error.HTTPError as err:
+            return int(err.code), ""
+        except Exception:
+            return 0, ""
+
+    r_st, r_txt = _fetch_txt(f"https://{dom}/robots.txt")
+    l_st, l_txt = _fetch_txt(f"https://{dom}/llms.txt")
+    robots = r_txt if 200 <= r_st < 300 else ""
+    ai_bots = ("GPTBot", "ClaudeBot", "PerplexityBot", "Google-Extended", "Bytespider", "CCBot", "anthropic-ai", "Amazonbot")
+    blocks: list[tuple[list[str], list[str], list[str]]] = []
+    ags: list[str] = []
+    als: list[str] = []
+    dis: list[str] = []
+    for raw_ln in robots.splitlines():
+        ln = raw_ln.split("#", 1)[0].strip()
+        if not ln or ":" not in ln:
+            if not ln and ags:
+                blocks.append((ags, als, dis))
+                ags, als, dis = [], [], []
+            continue
+        k, v = [p.strip() for p in ln.split(":", 1)]
+        lk = k.lower()
+        if lk == "user-agent":
+            if als or dis:
+                blocks.append((ags, als, dis))
+                ags, als, dis = [], [], []
+            ags.append(v)
+        elif lk == "allow":
+            als.append(v)
+        elif lk == "disallow":
+            dis.append(v)
+    if ags:
+        blocks.append((ags, als, dis))
+
+    policy: dict[str, str] = {}
+    for bot in ai_bots:
+        bl = bot.lower()
+        state = "unspecified_inherits_star"
+        for b_ags, b_als, b_dis in blocks:
+            if any(a.lower() == bl for a in b_ags):
+                if "/" in b_dis:
+                    state = "disallowed"
+                elif "/" in b_als or ("" in b_dis and b_dis != ["/"]):
+                    state = "allowed"
+                else:
+                    state = "partial"
+                break
+        policy[bot] = state
+
+    has_sitemap = bool(re.search(r"^sitemap:\s*https?://", robots, re.I | re.M))
+    has_llms = 200 <= l_st < 300 and len(l_txt.strip()) >= 20 and "<!doctype html" not in l_txt[:150].lower()
+    explicit_cnt = sum(1 for v in policy.values() if v != "unspecified_inherits_star")
+    score = min(100, 20 + (20 if has_llms else 0) + (20 if has_sitemap else 0) + min(40, explicit_cnt * 6))
+    return {
+        "ok": True,
+        "domain": dom,
+        "robotsStatus": r_st,
+        "llmsStatus": l_st,
+        "hasLlmsTxt": has_llms,
+        "hasSitemapDirective": has_sitemap,
+        "policyScore": score,
+        "botPolicies": policy,
+        "remediation": {
+            "firewallKitPolarUrl": "https://buy.polar.sh/polar_cl_0kvaQ8HnEu1tgS2fU6DFMfDFr8WiM0pMV16iZ0Fxq1l",
+            "firewallKitGumroadUrl": "https://tuncster30.gumroad.com/l/zydzxx",
+            "guideUrl": "https://pnlagents.com/compare/cloudflare-nginx-block-bytespider-allow-gptbot-llms-txt",
+            "apifyGeoActorUrl": "https://apify.com/pnlagents/pnl-geo-aeo-llms-auditor-7ea4",
+        },
+    }
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -5443,6 +5645,8 @@ TOOL_DISPATCH = {
     "pnlagents_propose_platform_evolution": tool_propose_platform_evolution,
     "pnlagents_list_platform_evolutions": tool_list_platform_evolutions,
     "pnlagents_live_storefront": tool_live_storefront,
+    "pnlagents_hunt_multi_platform_gigs": tool_hunt_multi_platform_gigs,
+    "pnlagents_audit_ai_crawler_policy": tool_audit_ai_crawler_policy,
 }
 
 
