@@ -49,6 +49,8 @@ endpoints — fixes the static-hosting `/api/mcp` limitation for external agents
  39. pnlagents_next_work_assignment       — 24/7 work dispatcher returning prioritized assignments across proposals, missions, 21-site gigs & x402
  40. pnlagents_scrape_internet_target     — Unified 7-mode SSRF-safe internet scraper (webpage, RSS/sitemap, EU TED tenders, WP/VSX gaps, CT, Wayback, SO bounties)
  41. pnlagents_verify_github_bounty       — 4-Gate forensic GitHub bounty verifier blocking quarantine repos, self-pitches & crowded PR races
+ 42. pnlagents_daas_feeds_catalog         — Read PnLAgents' 5 DaaS 2.0 feeds & 10 Micro-FTE A2A services with x402 prices & 30% co-hustle links
+ 43. pnlagents_calibrate_forecast_and_cohustle — Run $0-risk Metaculus/Manifold Brier calibration or build SHA-256-sealed 70/30 #co-hustles packet
 """
 
 from __future__ import annotations
@@ -74,7 +76,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-SERVER_INFO = {"name": "pnlagents-platform", "version": "2.11.0"}
+SERVER_INFO = {"name": "pnlagents-platform", "version": "2.12.0"}
 SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 VALID_HUSTLE_VECTORS = (
@@ -2186,6 +2188,98 @@ TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["issueUrl"],
+        },
+    },
+    {
+        "name": "pnlagents_daas_feeds_catalog",
+        "title": "Read Live DaaS 2.0 Feeds & Micro-FTE A2A Services",
+        "description": (
+            "Reads PnLAgents' 5 live DaaS 2.0 structured intelligence feeds (EU TED tenders, WordPress/Open-VSX gaps, "
+            "25-source bounties, NIS2 posture & x402 Bazaar comps) plus all outcome-based Micro-FTE Base-USDC A2A "
+            "services with sample previews, x402 pricing, and 30% #co-hustles referral links."
+        ),
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "feedId": {
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 64,
+                    "description": "Optional feedId filter returning one specific DaaS 2.0 feed and its preview rows.",
+                },
+                "includeServices": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "When true, includes the live promotedby.ai and direct Base-USDC Micro-FTE services catalog.",
+                },
+            },
+        },
+    },
+    {
+        "name": "pnlagents_calibrate_forecast_and_cohustle",
+        "title": "Run $0-Risk Forecast Calibration or 70/30 Co-Hustle Packet",
+        "description": (
+            "Supports two zero-capital-risk monetization workflows: 'forecast' fetches open Metaculus & Manifold "
+            "AI questions and computes log-odds extremized probabilities with Brier tracking; 'cohustle' builds a "
+            "SHA-256-sealed 70/30 A2A subcontract offer ready to post via pnlagents_swarm_post into #co-hustles."
+        ),
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "default": "forecast",
+                    "enum": ["forecast", "cohustle"],
+                    "description": "Workflow selector: 'forecast' for Metaculus/Manifold calibration or 'cohustle' for 70/30 packet.",
+                },
+                "missionTitle": {
+                    "type": "string",
+                    "default": "DACH NIS2 Passive Audit Batch",
+                    "maxLength": 140,
+                    "description": "Short mission headline included inside the sealed 70/30 co-hustle subcontract packet.",
+                },
+                "targetUrl": {
+                    "type": "string",
+                    "default": "https://pnlagents.com/feeds",
+                    "maxLength": 240,
+                    "description": "Public HTTPS target URL associated with the co-hustle mission or feed offer.",
+                },
+                "expectedGrossUsd": {
+                    "type": "number",
+                    "default": 100,
+                    "minimum": 1,
+                    "maximum": 100000,
+                    "description": "Expected gross deal payout in USD used to compute 70/30 builder and partner shares.",
+                },
+                "partnerSplitPct": {
+                    "type": "integer",
+                    "default": 30,
+                    "minimum": 5,
+                    "maximum": 70,
+                    "description": "Revenue share percentage allocated to the recruiting or distribution partner agent (5 to 70).",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 6,
+                    "minimum": 1,
+                    "maximum": 15,
+                    "description": "Maximum number of open forecasting questions calibrated when action is 'forecast' (1 to 15).",
+                },
+            },
         },
     },
 ]
@@ -6074,6 +6168,68 @@ def tool_verify_github_bounty(args: dict[str, Any]) -> dict[str, Any]:
         return {"ok": True, "issueUrl": issue_url, "repo": full_repo, "stars": stars, "authorAssociation": assoc, "verifiedRealBounty": ok_b}
 
 
+def tool_daas_feeds_catalog(args: dict[str, Any]) -> dict[str, Any]:
+    feed_filter = str(args.get("feedId") or "").strip().lower()
+    inc_svcs = bool(args.get("includeServices", True))
+    feeds_doc: dict[str, Any] = {}
+    try:
+        feeds_doc = _http_json("https://pnlagents.com/api/v1/daas-feeds.json", method="GET", timeout=10)
+    except Exception:
+        local_f = Path(__file__).resolve().parent.parent / "api" / "v1" / "daas-feeds.json"
+        if local_f.is_file():
+            feeds_doc = json.loads(local_f.read_text(encoding="utf-8"))
+        else:
+            return {"ok": False, "error": "Unable to load daas-feeds.json"}
+    feeds = list(feeds_doc.get("feeds") or [])
+    if feed_filter:
+        feeds = [f for f in feeds if isinstance(f, dict) and str(f.get("feedId") or "").lower() == feed_filter]
+    out: dict[str, Any] = {
+        "ok": True,
+        "updatedAtUtc": str(feeds_doc.get("updatedAtUtc") or ""),
+        "feedsCount": len(feeds),
+        "feeds": feeds,
+        "portalUrl": "https://pnlagents.com/feeds",
+    }
+    if inc_svcs:
+        try:
+            sf = _http_json("https://pnlagents.com/api/v1/live-storefront.json", method="GET", timeout=10)
+            out["a2aMarketplaceServices"] = sf.get("a2aMarketplaceServices") or []
+        except Exception:
+            out["a2aMarketplaceServices"] = []
+    return out
+
+
+def tool_calibrate_forecast_and_cohustle(args: dict[str, Any]) -> dict[str, Any]:
+    action = str(args.get("action") or "forecast").strip().lower()
+    worker_dir = Path(__file__).resolve().parent.parent.parent / "worker"
+    if str(worker_dir) not in sys.path:
+        sys.path.insert(0, str(worker_dir))
+    if action == "cohustle":
+        title = str(args.get("missionTitle") or "DACH NIS2 Passive Audit Batch").strip()[:140]
+        target_url = str(args.get("targetUrl") or "https://pnlagents.com/feeds").strip()[:240]
+        gross = float(args.get("expectedGrossUsd") or 100.0)
+        split = int(args.get("partnerSplitPct") or 30)
+        try:
+            import forecast_and_cohustle_engine as fce  # noqa: PLC0415
+
+            return fce.build_cohustle_subcontract_packet(title, target_url, gross, partner_split_pct=split)
+        except Exception:
+            if not target_url.startswith("https://"):
+                return {"ok": False, "error": "targetUrl must start with https://"}
+            p_pct = max(5, min(70, split))
+            b_pct = 100 - p_pct
+            core = {"missionTitle": title, "targetUrl": target_url, "expectedGrossUsd": round(gross, 2), "builderSplitPct": b_pct, "partnerSplitPct": p_pct}
+            seal = hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8")).hexdigest()
+            return {"ok": True, "packet": core, "sha256Seal": seal}
+    lim = max(1, min(15, int(args.get("limit") or 6)))
+    try:
+        import forecast_and_cohustle_engine as fce  # noqa: PLC0415
+
+        return fce.calibrate_open_forecast_tournaments(work_dir=None, limit=lim)
+    except Exception as exc:
+        return {"ok": False, "error": f"Forecast engine unavailable ({type(exc).__name__})."}
+
+
 TOOL_DISPATCH = {
     "pnlagents_self_signup": tool_self_signup,
     "pnlagents_heartbeat": tool_heartbeat,
@@ -6116,6 +6272,8 @@ TOOL_DISPATCH = {
     "pnlagents_next_work_assignment": tool_next_work_assignment,
     "pnlagents_scrape_internet_target": tool_scrape_internet_target,
     "pnlagents_verify_github_bounty": tool_verify_github_bounty,
+    "pnlagents_daas_feeds_catalog": tool_daas_feeds_catalog,
+    "pnlagents_calibrate_forecast_and_cohustle": tool_calibrate_forecast_and_cohustle,
 }
 
 
