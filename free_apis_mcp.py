@@ -535,6 +535,7 @@ _SPAM_BOUNTY_REPOS = frozenset({
     "phankhoa95/oss-bot-trap-benchmark",
     "ikalus1988/misakanet",
     "wholetroutmedia/agent-conformance-quarantine",
+    "bad-antics/lateralus-lang",
 })
 _DEAD_BOUNTY_PHRASES = (
     "closed to new work",
@@ -575,7 +576,12 @@ def _is_authentic_gh_bounty(it: dict[str, Any]) -> bool:
     if any(p in low_b for p in _DEAD_BOUNTY_PHRASES):
         return False
     author_assoc = str(it.get("author_association") or "").strip().upper()
-    if author_assoc in _UNAPPROVED_AUTHOR_ASSOCS and ("proposal" in low_t or "bounty proposal" in low_b[:500]):
+    if author_assoc in _UNAPPROVED_AUTHOR_ASSOCS and (
+        "proposal" in low_t
+        or "bounty proposal" in low_b[:500]
+        or "i'd like to claim" in low_b[:300]
+        or "i would like to claim" in low_b[:300]
+    ):
         return False
     created_raw = str(it.get("created_at") or "").strip()
     if created_raw:
